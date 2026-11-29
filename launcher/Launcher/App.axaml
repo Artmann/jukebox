@@ -14,6 +14,7 @@
                 <TrayIcon.Menu>
                     <NativeMenu>
                         <NativeMenuItem Header="About Jukebox" Click="OnAboutClicked" />
+                        <NativeMenuItem Header="Restart server" Click="OnRestartServerClicked" />
                         <NativeMenuItemSeparator />
                         <NativeMenuItem Header="Quit" Click="OnQuitClicked" />
                     </NativeMenu>

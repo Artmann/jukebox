@@ -1,9 +1,12 @@
 using System;
+using System.IO;
 using System.Net.Http;
 using Avalonia;
 using Avalonia.Controls;
 using Jukebox.Launcher.Autostart;
+using Jukebox.Launcher.Logging;
 using Jukebox.Launcher.Server;
+using Jukebox.Launcher.SingleInstance;
 using Jukebox.Launcher.Updates;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,10 +17,47 @@ internal static class Program
     [STAThread]
     public static void Main(string[] arguments)
     {
-        App.ConfigureServices(BuildServiceProvider());
+        var dataDirectory = LauncherPaths.DataDirectory();
+        var log = new FileLauncherLog(LauncherPaths.LauncherLogPath(dataDirectory));
+        var pipeName = InstanceActivationChannel.DefaultPipeName();
 
-        BuildAvaloniaApp()
-            .StartWithClassicDesktopLifetime(arguments, ShutdownMode.OnExplicitShutdown);
+        using var instanceLock = TryAcquireInstanceLock(dataDirectory, log, out var lockFailed);
+
+        // Autostart and a manual launch can race at login. The second one
+        // hands off to the first and exits, so only one launcher supervises
+        // the server.
+        if (instanceLock is null && !lockFailed)
+        {
+            InstanceActivationChannel.TrySignalRunningInstance(pipeName, TimeSpan.FromSeconds(1));
+            log.Info("Jukebox is already running. Look for its icon in the system tray.");
+
+            return;
+        }
+
+        using var activationChannel = new InstanceActivationChannel(pipeName, log);
+
+        activationChannel.Start();
+
+        var services = new ServiceCollection();
+
+        ConfigureServices(services, dataDirectory, log);
+        services.AddSingleton<IInstanceActivationSource>(activationChannel);
+
+        using var serviceProvider = services.BuildServiceProvider();
+
+        App.ConfigureServices(serviceProvider);
+
+        try
+        {
+            BuildAvaloniaApp()
+                .StartWithClassicDesktopLifetime(arguments, ShutdownMode.OnExplicitShutdown);
+        }
+        catch (Exception error)
+        {
+            log.Error($"The launcher crashed: {error}");
+
+            throw;
+        }
     }
 
     public static AppBuilder BuildAvaloniaApp()
@@ -29,28 +69,39 @@ internal static class Program
     public static IServiceProvider BuildServiceProvider()
     {
         var services = new ServiceCollection();
+        var dataDirectory = LauncherPaths.DataDirectory();
 
-        ConfigureServices(services);
+        ConfigureServices(
+            services,
+            dataDirectory,
+            new FileLauncherLog(LauncherPaths.LauncherLogPath(dataDirectory)));
 
         return services.BuildServiceProvider();
     }
 
-    public static void ConfigureServices(IServiceCollection services)
+    public static void ConfigureServices(
+        IServiceCollection services,
+        string dataDirectory,
+        ILauncherLog log)
     {
+        services.AddSingleton(log);
+        services.AddSingleton<IServerProbe, HttpServerProbe>();
         services.AddSingleton<IVersionProvider, AssemblyVersionProvider>();
         services.AddSingleton<IAutostartService>(_ => AutostartServiceFactory.Create());
         services.AddSingleton<HttpClient>(serviceProvider => CreateHttpClient(serviceProvider));
         services.AddSingleton<IGitHubReleaseClient>(serviceProvider =>
             new GitHubReleaseClient(serviceProvider.GetRequiredService<HttpClient>()));
         services.AddSingleton<IPlatformAssetSelector>(_ => new PlatformAssetSelector());
-        services.AddSingleton<IServerInstallation>(_ => ServerInstallationFactory.Create());
+        services.AddSingleton<IServerInstallation>(_ => ServerInstallationFactory.Create(dataDirectory, log));
         services.AddSingleton<IServerExecutableLocator>(serviceProvider =>
             new ServerExecutableLocator(serviceProvider.GetRequiredService<IServerInstallation>()));
-        services.AddSingleton<IProcessFactory, SystemProcessFactory>();
+        services.AddSingleton<IProcessFactory>(_ => new SystemProcessFactory(log));
         services.AddSingleton<ServerProcessManager>(serviceProvider => new ServerProcessManager(
             serviceProvider.GetRequiredService<IServerInstallation>(),
             serviceProvider.GetRequiredService<IServerExecutableLocator>(),
-            serviceProvider.GetRequiredService<IProcessFactory>()));
+            serviceProvider.GetRequiredService<IProcessFactory>(),
+            serviceProvider.GetRequiredService<IServerProbe>(),
+            log));
         services.AddSingleton<IServerProcessManager>(serviceProvider =>
             serviceProvider.GetRequiredService<ServerProcessManager>());
         services.AddSingleton<IServerProcessGate>(serviceProvider =>
@@ -64,7 +115,33 @@ internal static class Program
             serviceProvider.GetRequiredService<IServerInstallation>(),
             serviceProvider.GetRequiredService<IArchiveDownloader>(),
             serviceProvider.GetRequiredService<IUpdateStatusBus>(),
-            serviceProvider.GetRequiredService<IServerProcessGate>()));
+            serviceProvider.GetRequiredService<IServerProcessGate>(),
+            log));
+    }
+
+    // Returns null with lockFailed false when another launcher holds the lock.
+    // If the lock can't be taken at all (a read-only data directory, say), the
+    // launcher runs anyway rather than refusing to start.
+    private static SingleInstanceLock? TryAcquireInstanceLock(
+        string dataDirectory,
+        ILauncherLog log,
+        out bool lockFailed)
+    {
+        try
+        {
+            lockFailed = false;
+
+            return SingleInstanceLock.TryAcquire(LauncherPaths.LockFilePath(dataDirectory));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            log.Error(
+                $"Couldn't create the lock file in {dataDirectory}: {error.Message}. "
+                + "Starting anyway, so make sure Jukebox isn't already open in the tray.");
+            lockFailed = true;
+
+            return null;
+        }
     }
 
     private static HttpClient CreateHttpClient(IServiceProvider serviceProvider)

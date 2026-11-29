@@ -2,13 +2,33 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Jukebox.Launcher.Logging;
 
 namespace Jukebox.Launcher.Server;
 
 public sealed class SystemProcessFactory : IProcessFactory
 {
+    private readonly object jobObjectLock = new();
+    private readonly ILauncherLog log;
+
+    private bool jobObjectCreated;
+    private WindowsJobObject? jobObject;
+
+    public SystemProcessFactory()
+        : this(NullLauncherLog.Instance)
+    {
+    }
+
+    public SystemProcessFactory(ILauncherLog log)
+    {
+        ArgumentNullException.ThrowIfNull(log);
+
+        this.log = log;
+    }
+
     public string? GetExecutablePath(int processId)
     {
         try
@@ -51,11 +71,17 @@ public sealed class SystemProcessFactory : IProcessFactory
                 CreateNoWindow = true,
                 FileName = startInfo.ExecutablePath,
                 RedirectStandardError = true,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 UseShellExecute = false,
                 WorkingDirectory = startInfo.WorkingDirectory,
             },
         };
+
+        foreach (var (name, value) in startInfo.Environment)
+        {
+            process.StartInfo.Environment[name] = value;
+        }
 
         StreamWriter logWriter;
 
@@ -96,10 +122,66 @@ public sealed class SystemProcessFactory : IProcessFactory
             throw;
         }
 
+        AssignToJobObject(process);
+
         process.BeginErrorReadLine();
         process.BeginOutputReadLine();
 
         return new SystemManagedProcess(process, logWriter, logLock);
+    }
+
+    private void AssignToJobObject(Process process)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WindowsJobObject? job;
+
+        lock (jobObjectLock)
+        {
+            if (!jobObjectCreated)
+            {
+                jobObject = CreateJobObject();
+                jobObjectCreated = true;
+            }
+
+            job = jobObject;
+        }
+
+        if (job is null)
+        {
+            return;
+        }
+
+        try
+        {
+            job.Assign(process.Handle);
+        }
+        catch (Win32Exception error)
+        {
+            log.Error(
+                $"{error.Message} If the launcher crashes, the server (PID {process.Id}) "
+                + $"keeps running until the launcher starts again. Error code {error.NativeErrorCode}.");
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private WindowsJobObject? CreateJobObject()
+    {
+        try
+        {
+            return new WindowsJobObject();
+        }
+        catch (Win32Exception error)
+        {
+            log.Error(
+                $"{error.Message} If the launcher crashes, the server keeps running "
+                + $"until the launcher starts again. Error code {error.NativeErrorCode}.");
+
+            return null;
+        }
     }
 
     private static void AppendLine(StreamWriter logWriter, object logLock, string? line)
@@ -159,13 +241,52 @@ public sealed class SystemProcessFactory : IProcessFactory
             }
         }
 
-        public bool TrySignalTerminate()
+        public bool RequestGracefulExit()
         {
-            if (OperatingSystem.IsWindows())
+            var requested = CloseStandardInput();
+
+            // Servers older than the stdin protocol only listen for signals,
+            // which Windows can't send to a console-less child.
+            if (!OperatingSystem.IsWindows())
+            {
+                requested = SendTerminateSignal() || requested;
+            }
+
+            return requested;
+        }
+
+        public async Task<int> WaitForExitAsync(CancellationToken cancellationToken)
+        {
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+
+            // Process.WaitForExitAsync does not guarantee that redirected output has
+            // finished being processed, unlike the parameterless synchronous
+            // WaitForExit() overload. The process has already exited at this point, so
+            // this call returns immediately, but it guarantees the OutputDataReceived
+            // and ErrorDataReceived handlers have drained before we return, making it
+            // safe to dispose the log writer afterward.
+            process.WaitForExit();
+
+            return process.ExitCode;
+        }
+
+        private bool CloseStandardInput()
+        {
+            try
+            {
+                process.StandardInput.Close();
+
+                return true;
+            }
+            catch (Exception error)
+                when (error is InvalidOperationException or IOException or ObjectDisposedException)
             {
                 return false;
             }
+        }
 
+        private bool SendTerminateSignal()
+        {
             try
             {
                 using var kill = Process.Start(new ProcessStartInfo
@@ -190,21 +311,6 @@ public sealed class SystemProcessFactory : IProcessFactory
             {
                 return false;
             }
-        }
-
-        public async Task<int> WaitForExitAsync(CancellationToken cancellationToken)
-        {
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-
-            // Process.WaitForExitAsync does not guarantee that redirected output has
-            // finished being processed, unlike the parameterless synchronous
-            // WaitForExit() overload. The process has already exited at this point, so
-            // this call returns immediately, but it guarantees the OutputDataReceived
-            // and ErrorDataReceived handlers have drained before we return, making it
-            // safe to dispose the log writer afterward.
-            process.WaitForExit();
-
-            return process.ExitCode;
         }
     }
 }

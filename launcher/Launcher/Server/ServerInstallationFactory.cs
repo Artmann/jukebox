@@ -1,47 +1,11 @@
-using System;
-using System.IO;
+using Jukebox.Launcher.Logging;
 
 namespace Jukebox.Launcher.Server;
 
 public static class ServerInstallationFactory
 {
-    public static IServerInstallation Create()
+    public static IServerInstallation Create(string dataDirectory, ILauncherLog log)
     {
-        return new ServerInstallation(DefaultInstallDirectory());
-    }
-
-    public static string DefaultInstallDirectory()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            var localAppData = Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData);
-
-            return Path.Combine(localAppData, "Jukebox", "server");
-        }
-
-        if (OperatingSystem.IsMacOS())
-        {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
-            return Path.Combine(home, "Library", "Application Support", "Jukebox", "server");
-        }
-
-        if (OperatingSystem.IsLinux())
-        {
-            var xdgDataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
-
-            if (string.IsNullOrWhiteSpace(xdgDataHome))
-            {
-                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                xdgDataHome = Path.Combine(home, ".local", "share");
-            }
-
-            return Path.Combine(xdgDataHome, "Jukebox", "server");
-        }
-
-        throw new PlatformNotSupportedException(
-            "Could not determine a server install directory on this platform. "
-            + "Set XDG_DATA_HOME (Linux) or use Windows/macOS.");
+        return new ServerInstallation(LauncherPaths.InstallDirectory(dataDirectory), log);
     }
 }

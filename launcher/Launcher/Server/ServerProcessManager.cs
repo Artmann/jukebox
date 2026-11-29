@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Jukebox.Launcher.Logging;
 
 namespace Jukebox.Launcher.Server;
 
@@ -19,16 +21,19 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
         TimeSpan.FromSeconds(30),
     };
 
+    private const string ExitOnStdinCloseVariable = "JUKEBOX_EXIT_ON_STDIN_CLOSE";
     private const int MaxCrashesInWindow = 5;
 
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
     private readonly IServerExecutableLocator executableLocator;
     private readonly IServerInstallation installation;
+    private readonly ILauncherLog log;
     private readonly Func<DateTimeOffset> nowProvider;
     private readonly SemaphoreSlim operationLock = new(1, 1);
+    private readonly ServerProcessManagerOptions options;
+    private readonly IServerProbe probe;
     private readonly IProcessFactory processFactory;
     private readonly object stateLock = new();
-    private readonly TimeSpan stopGracePeriod;
 
     private IManagedProcess? currentProcess;
     private string stateDetail = string.Empty;
@@ -39,40 +44,54 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
     public ServerProcessManager(
         IServerInstallation installation,
         IServerExecutableLocator executableLocator,
-        IProcessFactory processFactory)
+        IProcessFactory processFactory,
+        IServerProbe probe,
+        ILauncherLog log)
         : this(
             installation,
             executableLocator,
             processFactory,
+            probe,
             Task.Delay,
             () => DateTimeOffset.UtcNow,
-            TimeSpan.FromSeconds(5))
+            ServerProcessManagerOptions.Default,
+            log)
     {
     }
 
+    // The delay is only used for the restart backoff, so tests can record it
+    // without slowing down. Health polling always waits in real time.
     public ServerProcessManager(
         IServerInstallation installation,
         IServerExecutableLocator executableLocator,
         IProcessFactory processFactory,
+        IServerProbe probe,
         Func<TimeSpan, CancellationToken, Task> delay,
         Func<DateTimeOffset> nowProvider,
-        TimeSpan stopGracePeriod)
+        ServerProcessManagerOptions options,
+        ILauncherLog? log = null)
     {
         ArgumentNullException.ThrowIfNull(installation);
         ArgumentNullException.ThrowIfNull(executableLocator);
         ArgumentNullException.ThrowIfNull(processFactory);
+        ArgumentNullException.ThrowIfNull(probe);
         ArgumentNullException.ThrowIfNull(delay);
         ArgumentNullException.ThrowIfNull(nowProvider);
+        ArgumentNullException.ThrowIfNull(options);
 
         this.installation = installation;
         this.executableLocator = executableLocator;
         this.processFactory = processFactory;
+        this.probe = probe;
         this.delay = delay;
         this.nowProvider = nowProvider;
-        this.stopGracePeriod = stopGracePeriod;
+        this.options = options;
+        this.log = log ?? NullLauncherLog.Instance;
     }
 
     public event EventHandler<ServerProcessStateChangedEventArgs>? StateChanged;
+
+    public string LogFilePath => Path.Combine(DataDirectory, "logs", "server.log");
 
     public ServerProcessState State
     {
@@ -101,9 +120,16 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             ?? throw new InvalidOperationException(
                 $"Install directory has no parent: {installation.InstallDirectory}.");
 
-    private string LogFilePath => Path.Combine(DataDirectory, "logs", "server.log");
-
     private string PidFilePath => Path.Combine(DataDirectory, "server.pid");
+
+    public async Task RestartAsync(CancellationToken cancellationToken)
+    {
+        await StopAsync(cancellationToken).ConfigureAwait(false);
+        await StartAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task StartAfterUpdateAsync(CancellationToken cancellationToken) =>
+        StartAsync(cancellationToken);
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -138,6 +164,14 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             }
 
             KillOrphanFromPreviousLaunch();
+
+            if (await probe.IsPortInUseAsync(options.Port, cancellationToken).ConfigureAwait(false))
+            {
+                SetState(ServerProcessState.Failed, PortInUseMessage());
+
+                return;
+            }
+
             SetState(ServerProcessState.Starting, "Server starting…");
 
             IManagedProcess process;
@@ -157,6 +191,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             }
 
             WritePidFile(process.Id);
+            log.Info($"Server started with PID {process.Id}.");
 
             var cancellation = new CancellationTokenSource();
 
@@ -166,7 +201,6 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
                 supervisionCancellation = cancellation;
             }
 
-            SetState(ServerProcessState.Running, "Server running");
             supervisionTask = SuperviseAsync(process, executablePath, cancellation.Token);
         }
         finally
@@ -233,6 +267,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
                 process?.Dispose();
                 DeletePidFile();
                 SetState(ServerProcessState.Stopped, "Server stopped");
+                log.Info("Server stopped.");
             }
         }
         finally
@@ -241,11 +276,38 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
         }
     }
 
-    public Task StartAfterUpdateAsync(CancellationToken cancellationToken) =>
-        StartAsync(cancellationToken);
-
     public Task StopForUpdateAsync(CancellationToken cancellationToken) =>
         StopAsync(cancellationToken);
+
+    private static async Task AwaitCompletionIgnoringCancellation(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static string DescribeDuration(TimeSpan duration)
+    {
+        if (duration >= TimeSpan.FromMinutes(1) && duration.TotalMinutes % 1 == 0)
+        {
+            var minutes = (int)duration.TotalMinutes;
+
+            return minutes == 1 ? "1 minute" : $"{minutes} minutes";
+        }
+
+        if (duration >= TimeSpan.FromSeconds(1))
+        {
+            var seconds = (int)Math.Round(duration.TotalSeconds);
+
+            return seconds == 1 ? "1 second" : $"{seconds} seconds";
+        }
+
+        return $"{(int)duration.TotalMilliseconds} milliseconds";
+    }
 
     private ServerProcessStartInfo BuildStartInfo(string executablePath)
     {
@@ -254,7 +316,14 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
                 $"Server executable has no parent directory: {executablePath}.");
         var logPath = ServerLogFile.PrepareForStart(DataDirectory);
 
-        return new ServerProcessStartInfo(executablePath, workingDirectory, logPath);
+        return new ServerProcessStartInfo(executablePath, workingDirectory, logPath)
+        {
+            Environment = new Dictionary<string, string>
+            {
+                [ExitOnStdinCloseVariable] = "1",
+                ["PORT"] = options.Port.ToString(CultureInfo.InvariantCulture),
+            },
+        };
     }
 
     private void DeletePidFile()
@@ -269,6 +338,51 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
         catch (IOException)
         {
         }
+    }
+
+    // Called when the server never answered. Kills it unless StopAsync has
+    // already taken ownership of the process.
+    private async Task FailUnresponsiveStartupAsync(IManagedProcess process)
+    {
+        bool owned;
+
+        lock (stateLock)
+        {
+            owned = ReferenceEquals(currentProcess, process);
+
+            if (owned)
+            {
+                currentProcess = null;
+            }
+        }
+
+        if (!owned)
+        {
+            return;
+        }
+
+        process.Kill();
+
+        using var killCancellation = new CancellationTokenSource(options.StopGracePeriod);
+
+        try
+        {
+            await process.WaitForExitAsync(killCancellation.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (
+            error is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+
+        process.Dispose();
+        DeletePidFile();
+
+        var message =
+            $"The server started but didn't respond within {DescribeDuration(options.StartupTimeout)}. "
+            + $"Check the log at {LogFilePath}, then choose Restart server from the tray menu.";
+
+        log.Error(message);
+        SetState(ServerProcessState.Failed, message);
     }
 
     private void KillOrphanFromPreviousLaunch()
@@ -294,6 +408,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
                         installRoot + Path.DirectorySeparatorChar,
                         StringComparison.OrdinalIgnoreCase))
                 {
+                    log.Info($"Stopping server left over from a previous launch (PID {processId}).");
                     processFactory.KillById(processId);
                 }
             }
@@ -301,6 +416,10 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
 
         DeletePidFile();
     }
+
+    private string PortInUseMessage() =>
+        $"Jukebox couldn't start because port {options.Port} is already in use by another program. "
+        + "Close that program, then choose Restart server from the tray menu.";
 
     private void SetState(ServerProcessState newState, string detail)
     {
@@ -323,11 +442,32 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
 
         while (true)
         {
+            var exitTask = current.WaitForExitAsync(cancellationToken);
+            var outcome = await WaitForStartupAsync(exitTask, cancellationToken).ConfigureAwait(false);
+
+            if (outcome == StartupOutcome.Cancelled)
+            {
+                return;
+            }
+
+            if (outcome == StartupOutcome.TimedOut)
+            {
+                await FailUnresponsiveStartupAsync(current).ConfigureAwait(false);
+
+                return;
+            }
+
+            if (outcome == StartupOutcome.Healthy)
+            {
+                SetState(ServerProcessState.Running, "Server running");
+                log.Info($"Server is responding on port {options.Port}.");
+            }
+
             int exitCode;
 
             try
             {
-                exitCode = await current.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                exitCode = await exitTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -346,6 +486,8 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
                 currentProcess = null;
             }
 
+            log.Error($"Server exited unexpectedly with code {exitCode}.");
+
             var now = nowProvider();
 
             crashTimes.Add(now);
@@ -353,12 +495,14 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
 
             if (crashTimes.Count >= MaxCrashesInWindow)
             {
-                DeletePidFile();
-                SetState(
-                    ServerProcessState.Failed,
+                var message =
                     "The server keeps crashing and has been stopped. "
                     + $"Check the log at {LogFilePath}, "
-                    + "then restart the launcher to try again.");
+                    + "then choose Restart server from the tray menu to try again.";
+
+                DeletePidFile();
+                log.Error(message);
+                SetState(ServerProcessState.Failed, message);
 
                 return;
             }
@@ -372,6 +516,15 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             try
             {
                 await delay(RestartDelays[delayIndex], cancellationToken).ConfigureAwait(false);
+
+                if (await probe.IsPortInUseAsync(options.Port, cancellationToken).ConfigureAwait(false))
+                {
+                    DeletePidFile();
+                    log.Error(PortInUseMessage());
+                    SetState(ServerProcessState.Failed, PortInUseMessage());
+
+                    return;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -389,11 +542,13 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             }
             catch (Exception error)
             {
-                DeletePidFile();
-                SetState(
-                    ServerProcessState.Failed,
+                var message =
                     $"Couldn't start the server: {error.Message}. "
-                    + $"Check the log at {LogFilePath}.");
+                    + $"Check the log at {LogFilePath}.";
+
+                DeletePidFile();
+                log.Error(message);
+                SetState(ServerProcessState.Failed, message);
 
                 return;
             }
@@ -404,30 +559,35 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             }
 
             WritePidFile(current.Id);
-            SetState(ServerProcessState.Running, "Server running");
+            log.Info($"Server restarted with PID {current.Id}.");
         }
     }
 
     private async Task TerminateAsync(IManagedProcess process)
     {
-        if (process.TrySignalTerminate())
+        if (process.RequestGracefulExit())
         {
-            using var graceCancellation = new CancellationTokenSource(stopGracePeriod);
+            using var graceCancellation = new CancellationTokenSource(options.StopGracePeriod);
 
             try
             {
                 await process.WaitForExitAsync(graceCancellation.Token).ConfigureAwait(false);
+
                 return;
             }
             catch (Exception error) when (
                 error is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
             {
             }
+
+            log.Error(
+                $"The server didn't exit within {DescribeDuration(options.StopGracePeriod)} "
+                + "of being asked to, so it was killed.");
         }
 
         process.Kill();
 
-        using var killCancellation = new CancellationTokenSource(stopGracePeriod);
+        using var killCancellation = new CancellationTokenSource(options.StopGracePeriod);
 
         try
         {
@@ -439,14 +599,45 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
         }
     }
 
-    private static async Task AwaitCompletionIgnoringCancellation(Task task)
+    // Polls the server until it answers, exits, or runs out of time. The exit
+    // task is shared with the caller so an early crash is seen immediately.
+    private async Task<StartupOutcome> WaitForStartupAsync(
+        Task<int> exitTask,
+        CancellationToken cancellationToken)
     {
-        try
+        var stopwatch = Stopwatch.StartNew();
+
+        while (true)
         {
-            await task.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
+            if (exitTask.IsCompleted)
+            {
+                return exitTask.IsCompletedSuccessfully ? StartupOutcome.Exited : StartupOutcome.Cancelled;
+            }
+
+            try
+            {
+                if (await probe.RespondsAsync(options.Port, cancellationToken).ConfigureAwait(false))
+                {
+                    return cancellationToken.IsCancellationRequested
+                        ? StartupOutcome.Cancelled
+                        : StartupOutcome.Healthy;
+                }
+
+                if (stopwatch.Elapsed >= options.StartupTimeout)
+                {
+                    return StartupOutcome.TimedOut;
+                }
+
+                var pollDelay = Task.Delay(options.HealthPollInterval, cancellationToken);
+
+                await Task.WhenAny(exitTask, pollDelay).ConfigureAwait(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException)
+            {
+                return StartupOutcome.Cancelled;
+            }
         }
     }
 
@@ -456,5 +647,13 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
         File.WriteAllText(
             PidFilePath,
             processId.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private enum StartupOutcome
+    {
+        Cancelled,
+        Exited,
+        Healthy,
+        TimedOut,
     }
 }

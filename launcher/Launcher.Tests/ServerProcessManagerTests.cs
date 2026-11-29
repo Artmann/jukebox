@@ -18,7 +18,7 @@ public class ServerProcessManagerTests
 
         await manager.StartAsync(CancellationToken.None);
 
-        Assert.Equal(ServerProcessState.Running, manager.State);
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
         Assert.Single(workspace.Factory.Started);
         Assert.Equal(
             workspace.Factory.Started[0].Id.ToString(),
@@ -202,7 +202,7 @@ public class ServerProcessManagerTests
 
         await manager.StartAsync(CancellationToken.None);
 
-        Assert.Equal(ServerProcessState.Running, manager.State);
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
         Assert.Empty(workspace.Factory.Killed);
     }
 
@@ -216,6 +216,7 @@ public class ServerProcessManagerTests
         manager.StateChanged += (_, eventArguments) => states.Add(eventArguments.State);
 
         await manager.StartAsync(CancellationToken.None);
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
 
         Assert.Equal(
             new[] { ServerProcessState.Starting, ServerProcessState.Running },
@@ -303,7 +304,7 @@ public class ServerProcessManagerTests
         Assert.Equal(
             "The server keeps crashing and has been stopped. "
             + $"Check the log at {workspace.LogFilePath}, "
-            + "then restart the launcher to try again.",
+            + "then choose Restart server from the tray menu to try again.",
             manager.StateDetail);
         Assert.Equal(
             new[]
@@ -389,8 +390,120 @@ public class ServerProcessManagerTests
 
         await ((IServerProcessGate)manager).StartAfterUpdateAsync(CancellationToken.None);
 
-        Assert.Equal(ServerProcessState.Running, manager.State);
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
         Assert.Equal(2, workspace.Factory.Started.Count);
+    }
+
+    [Fact]
+    public async Task StaysStartingUntilTheServerResponds()
+    {
+        using var workspace = new Workspace();
+        var manager = workspace.BuildManager();
+
+        workspace.Probe.Responds = false;
+
+        await manager.StartAsync(CancellationToken.None);
+        await Task.Delay(100);
+
+        Assert.Equal(ServerProcessState.Starting, manager.State);
+
+        workspace.Probe.Responds = true;
+
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
+    }
+
+    [Fact]
+    public async Task FailsAndKillsTheServerWhenItNeverResponds()
+    {
+        using var workspace = new Workspace();
+
+        workspace.Options = workspace.Options with { StartupTimeout = TimeSpan.FromSeconds(1) };
+        workspace.Probe.Responds = false;
+
+        var manager = workspace.BuildManager();
+
+        await manager.StartAsync(CancellationToken.None);
+        await WaitForAsync(() => manager.State == ServerProcessState.Failed);
+
+        Assert.Equal(
+            "The server started but didn't respond within 1 second. "
+            + $"Check the log at {workspace.LogFilePath}, then choose Restart server from the tray menu.",
+            manager.StateDetail);
+        Assert.True(workspace.Factory.Started[0].KillCalled);
+        Assert.True(workspace.Factory.Started[0].Disposed);
+        Assert.Single(workspace.Factory.Started);
+        Assert.False(File.Exists(workspace.PidFilePath));
+    }
+
+    [Fact]
+    public async Task DoesNotSpawnWhenThePortIsTaken()
+    {
+        using var workspace = new Workspace();
+        var manager = workspace.BuildManager();
+
+        workspace.Probe.PortInUse = true;
+
+        await manager.StartAsync(CancellationToken.None);
+
+        Assert.Equal(ServerProcessState.Failed, manager.State);
+        Assert.Equal(
+            "Jukebox couldn't start because port 1990 is already in use by another program. "
+            + "Close that program, then choose Restart server from the tray menu.",
+            manager.StateDetail);
+        Assert.Empty(workspace.Factory.Started);
+    }
+
+    [Fact]
+    public async Task PassesPortAndStdinShutdownToTheServer()
+    {
+        using var workspace = new Workspace();
+        var manager = workspace.BuildManager();
+
+        await manager.StartAsync(CancellationToken.None);
+
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                ["JUKEBOX_EXIT_ON_STDIN_CLOSE"] = "1",
+                ["PORT"] = "1990",
+            },
+            workspace.Factory.StartInfos[0].Environment);
+    }
+
+    [Fact]
+    public async Task RestartRecoversFromFailed()
+    {
+        using var workspace = new Workspace();
+        var manager = workspace.BuildManager();
+
+        workspace.Probe.PortInUse = true;
+
+        await manager.StartAsync(CancellationToken.None);
+
+        Assert.Equal(ServerProcessState.Failed, manager.State);
+
+        workspace.Probe.PortInUse = false;
+
+        await manager.RestartAsync(CancellationToken.None);
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
+
+        Assert.Single(workspace.Factory.Started);
+    }
+
+    [Fact]
+    public async Task RestartReplacesTheRunningProcess()
+    {
+        using var workspace = new Workspace();
+        var manager = workspace.BuildManager();
+
+        await manager.StartAsync(CancellationToken.None);
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
+        await manager.RestartAsync(CancellationToken.None);
+        await WaitForAsync(() => manager.State == ServerProcessState.Running);
+
+        Assert.Equal(2, workspace.Factory.Started.Count);
+        Assert.True(workspace.Factory.Started[0].KillCalled);
+        Assert.Empty(workspace.RecordedDelays);
     }
 
     private static async Task WaitForAsync(Func<bool> condition)
@@ -445,7 +558,15 @@ public class ServerProcessManagerTests
         public Func<DateTimeOffset> NowProvider { get; set; } =
             () => new DateTimeOffset(2026, 7, 2, 12, 0, 0, TimeSpan.Zero);
 
+        public ServerProcessManagerOptions Options { get; set; } = new()
+        {
+            HealthPollInterval = TimeSpan.FromMilliseconds(10),
+            StopGracePeriod = TimeSpan.FromMilliseconds(200),
+        };
+
         public string PidFilePath => Path.Combine(temporaryDirectory.Path, "server.pid");
+
+        public FakeServerProbe Probe { get; } = new();
 
         public List<TimeSpan> RecordedDelays { get; } = new();
 
@@ -457,6 +578,7 @@ public class ServerProcessManagerTests
                 installation,
                 new ServerExecutableLocator(installation, "jukebox-media-server"),
                 Factory,
+                Probe,
                 (delayDuration, token) =>
                 {
                     RecordedDelays.Add(delayDuration);
@@ -466,10 +588,23 @@ public class ServerProcessManagerTests
                         : DelayOverride(delayDuration, token);
                 },
                 () => NowProvider(),
-                stopGracePeriod: TimeSpan.FromMilliseconds(200));
+                Options);
         }
 
         public void Dispose() => temporaryDirectory.Dispose();
+    }
+
+    internal sealed class FakeServerProbe : IServerProbe
+    {
+        public bool PortInUse { get; set; }
+
+        public bool Responds { get; set; } = true;
+
+        public Task<bool> IsPortInUseAsync(int port, CancellationToken cancellationToken) =>
+            Task.FromResult(PortInUse);
+
+        public Task<bool> RespondsAsync(int port, CancellationToken cancellationToken) =>
+            Task.FromResult(Responds);
     }
 
     internal sealed class FakeProcessFactory : IProcessFactory
@@ -540,7 +675,7 @@ public class ServerProcessManagerTests
             exit.TrySetResult(-1);
         }
 
-        public bool TrySignalTerminate()
+        public bool RequestGracefulExit()
         {
             TerminateSignalled = true;
 
