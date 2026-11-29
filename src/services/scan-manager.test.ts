@@ -153,6 +153,124 @@ describe('ScanManager.start', () => {
     expect(jobs.length).toEqual(1)
   })
 
+  it('runs only one scan when two starts arrive together', async () => {
+    insertLibrary({ id: 1, name: 'Movies', path: '/movies', type: 'movies' })
+
+    const layer = makeManagerLayer(
+      succeed({ added: 1, total: 1, updated: 0 }),
+      succeed({ added: 0, total: 0, updated: 0 })
+    )
+
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const manager = yield* ScanManager
+
+        return yield* Effect.all([manager.start, manager.start], {
+          concurrency: 'unbounded'
+        })
+      }).pipe(Effect.provide(layer))
+    )
+
+    const jobs = await testDb.db.select().from(testDb.schema.scanJobs)
+
+    expect({ jobCount: jobs.length, results }).toEqual({
+      jobCount: 1,
+      results: [
+        { added: 1, status: 'done', total: 1, updated: 0 },
+        { status: 'already-running' }
+      ]
+    })
+  })
+
+  it('can start again after a start found no libraries', async () => {
+    const layer = makeManagerLayer(
+      succeed({ added: 1, total: 1, updated: 0 }),
+      succeed({ added: 0, total: 0, updated: 0 })
+    )
+
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const manager = yield* ScanManager
+        const first = yield* manager.start
+
+        yield* Effect.sync(() => {
+          insertLibrary({
+            id: 1,
+            name: 'Movies',
+            path: '/movies',
+            type: 'movies'
+          })
+        })
+
+        const second = yield* manager.start
+        const running = yield* manager.isRunning
+
+        return { first: first.status, running, second: second.status }
+      }).pipe(Effect.provide(layer))
+    )
+
+    expect(results).toEqual({
+      first: 'no-libraries',
+      running: false,
+      second: 'done'
+    })
+  })
+
+  it('ends the scan for stream watchers when it fails outside a library', async () => {
+    insertLibrary({ id: 1, name: 'Movies', path: '/movies', type: 'movies' })
+
+    // Hiding the table makes the per-library result write fail, which is the
+    // kind of failure the per-library handling can't absorb.
+    const layer = makeManagerLayer(
+      () =>
+        Effect.sync(() => {
+          testDb.sqlite.exec('ALTER TABLE scan_jobs RENAME TO scan_jobs_hidden')
+
+          return { added: 0, total: 0, updated: 0 }
+        }),
+      succeed({ added: 0, total: 0, updated: 0 })
+    )
+
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const manager = yield* ScanManager
+        const events = yield* manager.subscribe
+
+        const collector = yield* Effect.fork(
+          Stream.runCollect(
+            Stream.takeUntil(events, (event) => event._tag === 'scan-complete')
+          )
+        )
+
+        const result = yield* manager.start
+        const chunk = yield* Fiber.join(collector)
+        const running = yield* manager.isRunning
+
+        return {
+          lastEvent: Chunk.toReadonlyArray(chunk).at(-1)?._tag,
+          running,
+          status: result.status
+        }
+      }).pipe(
+        Effect.provide(layer),
+        Effect.scoped,
+        Effect.ensuring(
+          Effect.sync(() => {
+            testDb.sqlite.exec(
+              'ALTER TABLE scan_jobs_hidden RENAME TO scan_jobs'
+            )
+          })
+        )
+      )
+    )
+
+    expect(outcome).toEqual({
+      lastEvent: 'scan-complete',
+      running: false,
+      status: 'error'
+    })
+  })
+
   it('returns no-libraries when there are none', async () => {
     const layer = makeManagerLayer(
       succeed({ added: 0, total: 0, updated: 0 }),
