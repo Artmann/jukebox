@@ -50,6 +50,16 @@ The launcher registers itself to start on login the first time it runs (idempote
 - **macOS** — `~/Library/LaunchAgents/com.jukebox.launcher.plist`
 - **Linux** — `~/.config/autostart/jukebox-launcher.desktop`
 
+## Running the server
+
+The launcher keeps its files in `%LOCALAPPDATA%\Jukebox` on Windows, `~/Library/Application Support/Jukebox` on macOS and `~/.local/share/Jukebox` on Linux. The server itself is installed under `server/`, and logs go to `logs/launcher.log` and `logs/server.log`.
+
+Only one launcher runs per user. A second launch, for example a manual one while the autostarted copy is running, signals the first to open its About window and then exits.
+
+The server is started with `PORT=1990` and `JUKEBOX_EXIT_ON_STDIN_CLOSE=1`. It reports as running only once it answers HTTP on that port. If it doesn't answer within 2 minutes it is killed and marked as failed. Crashes restart it with backoff, and five crashes within two minutes stop it. The tray's Restart server item recovers from any failed state.
+
+To stop the server, the launcher closes its stdin, which the server treats as a shutdown request, and also sends SIGTERM on macOS and Linux. After 5 seconds it kills the server. On Windows the server runs inside a job object, so it dies with the launcher even if the launcher crashes.
+
 ## Dependency injection
 
 Services are registered in `Program.ConfigureServices` and resolved through `App.Services` (a `Microsoft.Extensions.DependencyInjection` container). Add new services there; in tests, swap implementations by overriding `TestAppBuilder.BuildAvaloniaApp`.

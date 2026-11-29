@@ -8,6 +8,10 @@ import { makeHttpAppLive } from './http/app'
 import { getHttpPort, HttpServerLive } from './http/server'
 import { staticFilesLive } from './http/static'
 import { viteDevLive } from './http/vite-proxy'
+import {
+  shouldExitOnStdinClose,
+  waitForStreamClose
+} from './lib/parent-shutdown'
 import { getPackageJsonPath, isCompiledExecutable } from './runtime-paths'
 import { TelemetryDatabaseLive } from './telemetry/layer'
 import { TelemetryRetention } from './telemetry/retention'
@@ -125,6 +129,12 @@ const mainLayer = Layer.mergeAll(
   Layer.provide(HttpServerLive)
 )
 
+// When the desktop launcher owns this process, closing stdin is its request
+// to shut down. Racing against it interrupts the app exactly like SIGTERM.
+const program = shouldExitOnStdinClose()
+  ? Effect.raceFirst(Layer.launch(mainLayer), waitForStreamClose())
+  : Layer.launch(mainLayer)
+
 // `runMain` installs SIGINT/SIGTERM handling and interrupts the layer's
 // finalizers on shutdown, so no manual `process.on` handlers are needed. The
 // runtime is picked with the same literal-import pattern as the platform layer
@@ -132,9 +142,9 @@ const mainLayer = Layer.mergeAll(
 if (typeof Bun !== 'undefined') {
   const { BunRuntime } = await import('@effect/platform-bun')
 
-  BunRuntime.runMain(Layer.launch(mainLayer))
+  BunRuntime.runMain(program)
 } else {
   const { NodeRuntime } = await import('@effect/platform-node')
 
-  NodeRuntime.runMain(Layer.launch(mainLayer))
+  NodeRuntime.runMain(program)
 }

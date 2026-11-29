@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -46,6 +47,52 @@ public class SystemProcessFactoryTests
             new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token);
 
         Assert.NotEqual(0, exitCode);
+    }
+
+    [Fact]
+    public async Task RequestGracefulExitClosesStandardInput()
+    {
+        using var workspace = new TempDirectory();
+        var logPath = Path.Combine(workspace.Path, "server.log");
+        var factory = new SystemProcessFactory();
+
+        // sort reads stdin until it closes, then exits on its own, just like
+        // the server does when JUKEBOX_EXIT_ON_STDIN_CLOSE is set.
+        var sortPath = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.SystemDirectory, "sort.exe")
+            : "/usr/bin/sort";
+
+        using var process = factory.Start(new ServerProcessStartInfo(sortPath, workspace.Path, logPath));
+
+        Assert.True(process.RequestGracefulExit());
+
+        var exitCode = await process.WaitForExitAsync(
+            new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token);
+
+        Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public async Task PassesEnvironmentVariablesToTheProcess()
+    {
+        using var workspace = new TempDirectory();
+        var logPath = Path.Combine(workspace.Path, "server.log");
+        var factory = new SystemProcessFactory();
+        var startInfo = BuildEchoStartInfo(
+            workspace.Path,
+            logPath,
+            OperatingSystem.IsWindows() ? "%JUKEBOX_TEST_VALUE%" : "$JUKEBOX_TEST_VALUE");
+
+        var process = factory.Start(startInfo with
+        {
+            Environment = new Dictionary<string, string> { ["JUKEBOX_TEST_VALUE"] = "from-launcher" },
+        });
+
+        await process.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token);
+        process.Dispose();
+
+        await WaitForAsync(() => File.Exists(logPath)
+            && File.ReadAllText(logPath).Contains("from-launcher"));
     }
 
     [Fact]

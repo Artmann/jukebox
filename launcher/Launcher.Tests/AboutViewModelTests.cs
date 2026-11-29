@@ -209,6 +209,8 @@ public class AboutViewModelTests
             StateChanged?.Invoke(this, new ServerProcessStateChangedEventArgs(state, detail));
         }
 
+        public Task RestartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

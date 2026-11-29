@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Jukebox.Launcher.Server;
 
 public sealed record ServerProcessStartInfo(
@@ -6,4 +8,7 @@ public sealed record ServerProcessStartInfo(
     string LogFilePath)
 {
     public string Arguments { get; init; } = string.Empty;
+
+    public IReadOnlyDictionary<string, string> Environment { get; init; } =
+        new Dictionary<string, string>();
 }

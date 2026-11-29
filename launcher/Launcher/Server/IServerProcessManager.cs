@@ -12,6 +12,8 @@ public interface IServerProcessManager
 
     string StateDetail { get; }
 
+    Task RestartAsync(CancellationToken cancellationToken);
+
     Task StartAsync(CancellationToken cancellationToken);
 
     Task StopAsync(CancellationToken cancellationToken);

@@ -5,6 +5,7 @@ using System.Formats.Tar;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Jukebox.Launcher.Logging;
 using Jukebox.Launcher.Updates;
 
 namespace Jukebox.Launcher.Server;
@@ -13,6 +14,7 @@ public sealed class ServerUpdater : IServerUpdater
 {
     private readonly IArchiveDownloader downloader;
     private readonly IServerInstallation installation;
+    private readonly ILauncherLog log;
     private readonly IPlatformAssetSelector platformSelector;
     private readonly IServerProcessGate? processGate;
     private readonly IGitHubReleaseClient releaseClient;
@@ -25,7 +27,8 @@ public sealed class ServerUpdater : IServerUpdater
         IServerInstallation installation,
         IArchiveDownloader downloader,
         IUpdateStatusBus statusBus,
-        IServerProcessGate? processGate = null)
+        IServerProcessGate? processGate = null,
+        ILauncherLog? log = null)
         : this(
             releaseClient,
             platformSelector,
@@ -33,7 +36,8 @@ public sealed class ServerUpdater : IServerUpdater
             downloader,
             statusBus,
             () => DateTimeOffset.UtcNow,
-            processGate)
+            processGate,
+            log)
     {
     }
 
@@ -44,7 +48,8 @@ public sealed class ServerUpdater : IServerUpdater
         IArchiveDownloader downloader,
         IUpdateStatusBus statusBus,
         Func<DateTimeOffset> nowProvider,
-        IServerProcessGate? processGate = null)
+        IServerProcessGate? processGate = null,
+        ILauncherLog? log = null)
     {
         ArgumentNullException.ThrowIfNull(releaseClient);
         ArgumentNullException.ThrowIfNull(platformSelector);
@@ -60,6 +65,7 @@ public sealed class ServerUpdater : IServerUpdater
         this.statusBus = statusBus;
         this.nowProvider = nowProvider;
         this.processGate = processGate;
+        this.log = log ?? NullLauncherLog.Instance;
     }
 
     public async Task<ServerUpdateResult> UpdateIfNewerAsync(CancellationToken cancellationToken)
@@ -77,6 +83,7 @@ public sealed class ServerUpdater : IServerUpdater
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
         {
             var message = "Couldn't reach GitHub. We'll try again next launch.";
+            log.Info($"{message} {error.Message}");
             statusBus.Publish(message);
             return new ServerUpdateResult(ServerUpdateOutcome.NoNetwork, null, message);
         }
@@ -125,6 +132,7 @@ public sealed class ServerUpdater : IServerUpdater
                 ? $"Server install failed: {error.Message}."
                 : $"Server install failed: {error.Message}. Previous version kept.";
 
+            log.Error($"{message} {error}");
             statusBus.Publish(message);
             return new ServerUpdateResult(ServerUpdateOutcome.Failed, latest.Version, message);
         }
@@ -133,6 +141,7 @@ public sealed class ServerUpdater : IServerUpdater
             ? $"Server installed at {latest.Version}."
             : $"Server updated to {latest.Version}.";
 
+        log.Info(doneMessage);
         statusBus.Publish(doneMessage);
         return new ServerUpdateResult(ServerUpdateOutcome.Updated, latest.Version, doneMessage);
     }
@@ -224,9 +233,11 @@ public sealed class ServerUpdater : IServerUpdater
                 }
                 catch (Exception error)
                 {
-                    statusBus.Publish(
-                        $"Server restart after update failed: {error.Message}. "
-                        + "Restart the launcher to start the server.");
+                    var message = $"Server restart after update failed: {error.Message}. "
+                        + "Choose Restart server from the tray menu to start it.";
+
+                    log.Error(message);
+                    statusBus.Publish(message);
                 }
             }
         }
@@ -262,7 +273,7 @@ public sealed class ServerUpdater : IServerUpdater
         }
     }
 
-    private static void TryRestore(string from, string to)
+    private void TryRestore(string from, string to)
     {
         try
         {
@@ -270,8 +281,7 @@ public sealed class ServerUpdater : IServerUpdater
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine(
-                $"Could not restore previous server install from {from} to {to}: {error.Message}");
+            log.Error($"Could not restore previous server install from {from} to {to}: {error.Message}");
         }
     }
 }

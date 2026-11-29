@@ -7,7 +7,7 @@ namespace Jukebox.Launcher.Tests;
 public class TrayMenuTests
 {
     [AvaloniaFact]
-    public void TrayIconExposesAboutAndQuitMenuItems()
+    public void TrayIconExposesAboutRestartAndQuitMenuItems()
     {
         var icons = TrayIcon.GetIcons(Avalonia.Application.Current!);
         Xunit.Assert.NotNull(icons);
@@ -22,6 +22,6 @@ public class TrayMenuTests
             .Select(item => item is NativeMenuItemSeparator ? "-" : ((NativeMenuItem)item).Header)
             .ToArray();
 
-        Xunit.Assert.Equal(new[] { "About Jukebox", "-", "Quit" }, headers);
+        Xunit.Assert.Equal(new[] { "About Jukebox", "Restart server", "-", "Quit" }, headers);
     }
 }
