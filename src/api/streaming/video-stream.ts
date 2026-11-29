@@ -16,6 +16,9 @@ import * as schema from '../../database/schema'
 import { InternalError, Unauthorized } from '../contract/errors'
 import { internalTry, internalTryPromise } from '../handlers/support'
 import { makeSessionCheck } from '../middleware/session'
+import { streamActivity } from '../../services/stream-activity'
+
+import { trackStream, viewerIdentity } from './track-stream'
 
 const mimeTypes: Record<string, string> = {
   '.avi': 'video/x-msvideo',
@@ -56,8 +59,9 @@ const jsonError = (status: number, message: string) =>
 
 // Streams a video file with Range support, byte-compatible with the Hono
 // stream routes: 206 + Content-Range for range requests, 200 otherwise,
-// Accept-Ranges and Content-Length always set.
-const streamVideoFile = (filePath: string) =>
+// Accept-Ranges and Content-Length always set. Each response is recorded as
+// playback activity for `fileId` (see src/services/stream-activity.ts).
+const streamVideoFile = (filePath: string, fileId: string) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem
     const request = yield* HttpServerRequest.HttpServerRequest
@@ -79,15 +83,21 @@ const streamVideoFile = (filePath: string) =>
     const fileSize = Number(stat.size)
     const mimeType = getMimeType(filePath)
     const rangeHeader = request.headers['range']
+    const activityKey = `direct:${fileId}:${yield* viewerIdentity}`
 
     if (rangeHeader) {
       const range = yield* internalTry(() => parseRange(rangeHeader, fileSize))
 
+      streamActivity.touch(activityKey)
+
       return HttpServerResponse.stream(
-        fileSystem.stream(filePath, {
-          bytesToRead: range.chunkSize,
-          offset: range.start
-        }),
+        trackStream(
+          activityKey,
+          fileSystem.stream(filePath, {
+            bytesToRead: range.chunkSize,
+            offset: range.start
+          })
+        ),
         {
           contentLength: range.chunkSize,
           contentType: mimeType,
@@ -100,11 +110,16 @@ const streamVideoFile = (filePath: string) =>
       )
     }
 
-    return HttpServerResponse.stream(fileSystem.stream(filePath), {
-      contentLength: fileSize,
-      contentType: mimeType,
-      headers: { 'accept-ranges': 'bytes' }
-    })
+    streamActivity.touch(activityKey)
+
+    return HttpServerResponse.stream(
+      trackStream(activityKey, fileSystem.stream(filePath)),
+      {
+        contentLength: fileSize,
+        contentType: mimeType,
+        headers: { 'accept-ranges': 'bytes' }
+      }
+    )
   })
 
 const streamMovie = (db: DrizzleDatabase) =>
@@ -124,7 +139,7 @@ const streamMovie = (db: DrizzleDatabase) =>
       return yield* jsonError(404, 'Movie not found')
     }
 
-    return yield* streamVideoFile(movie.filePath)
+    return yield* streamVideoFile(movie.filePath, `movie-${movie.id}`)
   })
 
 const streamEpisode = (db: DrizzleDatabase) =>
@@ -148,7 +163,7 @@ const streamEpisode = (db: DrizzleDatabase) =>
       return yield* jsonError(404, 'Episode not found')
     }
 
-    return yield* streamVideoFile(episode.filePath)
+    return yield* streamVideoFile(episode.filePath, `episode-${episode.id}`)
   })
 
 const withWireErrors = <R>(

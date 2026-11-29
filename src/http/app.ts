@@ -17,6 +17,7 @@ import { episodeProgressHandlersLive } from '../api/handlers/episode-progress'
 import { favoritesHandlersLive } from '../api/handlers/favorites'
 import { filesystemHandlersLive } from '../api/handlers/filesystem'
 import { helloHandlersLive } from '../api/handlers/hello'
+import { launcherHandlersLive } from '../api/handlers/launcher'
 import { libraryHandlersLive } from '../api/handlers/library'
 import { profilesHandlersLive } from '../api/handlers/profiles'
 import { progressHandlersLive } from '../api/handlers/progress'
@@ -143,6 +144,7 @@ export const apiLive = HttpApiBuilder.api(jukeboxApi).pipe(
     favoritesHandlersLive,
     filesystemHandlersLive,
     helloHandlersLive,
+    launcherHandlersLive,
     libraryHandlersLive,
     profilesHandlersLive,
     progressHandlersLive,
@@ -188,8 +190,10 @@ export const scanServicesLive = Layer.mergeAll(
 // this server span.
 //
 // The whole /api/telemetry surface is skipped: tracing the ingest and dashboard
-// endpoints would record spans about recording spans. Non-/api requests (static
-// assets, the SPA) are not traced either.
+// endpoints would record spans about recording spans. /api/launcher is skipped
+// too: the desktop launcher polls it every minute, which would fill the
+// telemetry store with one span a minute. Non-/api requests (static assets, the
+// SPA) are not traced either.
 //
 // HttpApi encodes a handler's typed failure into an HTTP response before it
 // reaches this middleware, so the request effect succeeds even for a 500 — the
@@ -203,7 +207,12 @@ const tracingMiddleware = <E, R>(
     const url = new URL(request.url, 'http://localhost')
     const path = url.pathname
 
-    if (!path.startsWith('/api') || path.startsWith('/api/telemetry')) {
+    const isUntraced =
+      !path.startsWith('/api') ||
+      path.startsWith('/api/launcher') ||
+      path.startsWith('/api/telemetry')
+
+    if (isUntraced) {
       return yield* httpApp
     }
 
