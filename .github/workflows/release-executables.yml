@@ -83,3 +83,53 @@ jobs:
             'jukebox-media-server-${{ matrix.target }}.${{ matrix.archive_format
             }}'
           fail_on_unmatched_files: true
+
+  checksums:
+    name: Publish SHA256SUMS
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: resolve_tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Hash the archives as they were uploaded to the release, so the sums
+      # match exactly what the launcher downloads. Keep this list in step with
+      # the build matrix above.
+      - name: Download archives from release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve_tag.outputs.tag }}
+        run: |
+          archives=(
+            jukebox-media-server-darwin-arm64.tar.gz
+            jukebox-media-server-linux-x64.tar.gz
+            jukebox-media-server-windows-x64.zip
+          )
+
+          mkdir -p checksums
+          for archive in "${archives[@]}"; do
+            if ! gh release download "$TAG" --repo "${{ github.repository }}" --pattern "$archive" --dir checksums; then
+              echo "::error::Could not download $archive from release $TAG. Check that the build job for its platform uploaded it, then re-run this workflow."
+              exit 1
+            fi
+          done
+
+          cd checksums
+          sha256sum "${archives[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload SHA256SUMS to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve_tag.outputs.tag }}
+        run: gh release upload "$TAG" checksums/SHA256SUMS --repo "${{ github.repository }}" --clobber

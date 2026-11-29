@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Info.plist for the macOS JukeboxLauncher.app bundle.
+
+  vpk pack copies this file into the bundle verbatim when it is passed as the
+  plist option, so every key the bundle needs has to be here. The release
+  workflow replaces the two 0.0.0 version strings with the version from the
+  root package.json before packing. CFBundleExecutable must match the mainExe
+  option, and CFBundleIconFile must match the file name of the icon option.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>Jukebox Launcher</string>
+  <key>CFBundleExecutable</key>
+  <string>JukeboxLauncher</string>
+  <key>CFBundleIconFile</key>
+  <string>JukeboxLauncher.icns</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.jukebox.launcher</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>JukeboxLauncher</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.0.0</string>
+  <key>CFBundleSignature</key>
+  <string>????</string>
+  <key>CFBundleVersion</key>
+  <string>0.0.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <!-- Tray-only app: no Dock icon and no app menu. -->
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+</dict>
+</plist>
