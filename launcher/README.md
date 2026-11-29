@@ -64,6 +64,41 @@ To stop the server, the launcher closes its stdin, which the server treats as a 
 
 Services are registered in `Program.ConfigureServices` and resolved through `App.Services` (a `Microsoft.Extensions.DependencyInjection` container). Add new services there; in tests, swap implementations by overriding `TestAppBuilder.BuildAvaloniaApp`.
 
-## Auto-update
+## Packaging and releases
 
-Not implemented yet. The project is structured so [Velopack](https://github.com/velopack/velopack) (the maintained cross-platform successor to Squirrel) can be added later by hooking `VelopackApp.Build().Run()` at the top of `Program.Main` and packaging release artifacts with `vpk`.
+Releases are cut by release-please. When it publishes a release (tagged `jukebox-media-server-vX.Y.Z`), `.github/workflows/release-launcher.yml` builds the launcher on Windows, macOS and Linux and packages it with [Velopack](https://github.com/velopack/velopack). The package id is `JukeboxLauncher` and the version is the one in the root `package.json`. The launcher's files go on the same GitHub release as the server archives.
+
+Each OS has its own Velopack channel, named after its runtime identifier: `win-x64`, `osx-arm64` and `linux-x64`. The launcher's `UpdateManager` has to ask for the same channel. The names are deliberately not Velopack's defaults (`win`, `osx`, `linux`), because for a default channel vpk leaves the channel out of the package file name, and all three OSes would then upload the same `JukeboxLauncher-X.Y.Z-full.nupkg` to one release.
+
+For each channel the release gets:
+
+- an installer: `JukeboxLauncher-win-x64-Setup.exe`, `JukeboxLauncher-osx-arm64-Setup.pkg` or `JukeboxLauncher-linux-x64.AppImage`
+- a portable zip on Windows and macOS: `JukeboxLauncher-<channel>-Portable.zip`
+- the full package `JukeboxLauncher-X.Y.Z-<channel>-full.nupkg`, and a delta package `JukeboxLauncher-X.Y.Z-<channel>-delta.nupkg` when a previous release exists for the channel
+- the update feed `releases.<channel>.json`, plus the legacy `RELEASES-<channel>` file
+
+Velopack's `GithubSource`, pointed at this repository, reads `releases.<channel>.json` from each release to find updates. The workflow downloads the previous release of the channel first, so `vpk pack` can build a delta against it, and then merges the new files into the existing release with `vpk upload github --merge`.
+
+On Windows, `Setup.exe` installs per user into `%LocalAppData%\JukeboxLauncher` without asking for admin rights, and adds a Start menu shortcut.
+
+On macOS, the app is `JukeboxLauncher.app` with bundle id `com.jukebox.launcher`. Its `Info.plist` lives in `launcher/Launcher/Info.plist` and sets `LSUIElement`, so the launcher has no Dock icon. vpk copies that file verbatim, so the workflow stamps the version into a copy of it, and any new key has to be added there. The workflow builds the `.icns` icon from `Assets/tray-icon.png`.
+
+On Linux, the launcher ships as an AppImage.
+
+The release also still carries the old bare archives, `jukebox-launcher-windows-x64.zip`, `jukebox-launcher-darwin-arm64.tar.gz` and `jukebox-launcher-linux-x64.tar.gz`. Launchers from before Velopack have no updater, so their users need these to move over by hand. They will be dropped after one more release.
+
+The server archives on the release are listed in a `SHA256SUMS` file, in the usual `sha256sum` format. The launcher downloads it and refuses a server archive whose hash doesn't match.
+
+### Unsigned builds
+
+The launcher isn't code signed or notarized yet, so both Windows and macOS warn on first launch.
+
+On macOS, Gatekeeper blocks the first launch. Right-click the app in Finder and choose Open, then confirm. You can also clear the quarantine flag from a terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/JukeboxLauncher.app
+```
+
+On Windows, SmartScreen shows a "Windows protected your PC" warning when you run the installer. Choose "More info" and then "Run anyway".
+
+The macOS pack step in the workflow has a commented placeholder showing where the signing and notarization options go once there is a Developer ID certificate.
