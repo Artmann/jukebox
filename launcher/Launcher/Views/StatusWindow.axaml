@@ -4,7 +4,7 @@
         x:DataType="vm:StatusViewModel"
         x:Class="Jukebox.Launcher.Views.StatusWindow"
         Title="Jukebox"
-        Icon="/Assets/tray-running.ico"
+        Icon="/Assets/app-icon.ico"
         Width="460"
         SizeToContent="Height"
         CanResize="False"

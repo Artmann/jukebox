@@ -13,6 +13,7 @@ using Jukebox.Launcher.Settings;
 using Jukebox.Launcher.SingleInstance;
 using Jukebox.Launcher.Updates;
 using Microsoft.Extensions.DependencyInjection;
+using Velopack;
 
 namespace Jukebox.Launcher;
 
@@ -21,6 +22,20 @@ internal static class Program
     [STAThread]
     public static void Main(string[] arguments)
     {
+        // Velopack runs the launcher with special arguments while it installs,
+        // updates or uninstalls it. Run handles those and exits before the tray
+        // app starts, so it has to come first.
+        var velopack = VelopackApp.Build();
+
+        // Only the Windows installer has an uninstaller. On macOS and Linux the
+        // app is deleted by hand, and the stale login entry does nothing.
+        if (OperatingSystem.IsWindows())
+        {
+            velopack.OnBeforeUninstallFastCallback(_ => RemoveAutostart());
+        }
+
+        velopack.Run();
+
         var dataDirectory = LauncherPaths.DataDirectory();
         var log = new FileLauncherLog(LauncherPaths.LauncherLogPath(dataDirectory));
         var pipeName = InstanceActivationChannel.DefaultPipeName();
@@ -144,6 +159,10 @@ internal static class Program
                 ProcessGate = serviceProvider.GetRequiredService<IServerProcessGate>(),
                 StateStore = serviceProvider.GetRequiredService<IUpdateStateStore>(),
             }));
+        services.AddSingleton<ILauncherPackageManager>(_ =>
+            new VelopackPackageManager(VelopackPackageManager.ChannelForCurrentPlatform(), log));
+        services.AddSingleton<ILauncherSelfUpdater>(serviceProvider =>
+            new LauncherSelfUpdater(serviceProvider.GetRequiredService<ILauncherPackageManager>(), log));
         services.AddSingleton<UpdateScheduler>(serviceProvider => new UpdateScheduler(
             serviceProvider.GetRequiredService<IServerUpdater>(),
             serviceProvider.GetRequiredService<ILauncherSettingsStore>(),
@@ -152,6 +171,29 @@ internal static class Program
             log));
         services.AddSingleton<IUpdateScheduler>(serviceProvider =>
             serviceProvider.GetRequiredService<UpdateScheduler>());
+    }
+
+    // Uninstalling removes the launcher, so a login entry would point at a
+    // missing file. Failing here must not block the uninstall.
+    private static void RemoveAutostart()
+    {
+        try
+        {
+            var autostart = AutostartServiceFactory.Create();
+
+            if (autostart.IsEnabled())
+            {
+                autostart.Disable();
+            }
+        }
+        catch (Exception error)
+        {
+            var log = new FileLauncherLog(LauncherPaths.LauncherLogPath(LauncherPaths.DataDirectory()));
+
+            log.Error(
+                $"Couldn't remove Jukebox from the startup apps while uninstalling: {error.Message}. "
+                + "Remove it in your system's startup apps settings.");
+        }
     }
 
     // Returns null with lockFailed false when another launcher holds the lock.
