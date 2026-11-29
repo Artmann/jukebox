@@ -5,7 +5,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Jukebox.Launcher.Autostart;
 using Jukebox.Launcher.Logging;
+using Jukebox.Launcher.Network;
+using Jukebox.Launcher.Notifications;
+using Jukebox.Launcher.Platform;
 using Jukebox.Launcher.Server;
+using Jukebox.Launcher.Settings;
 using Jukebox.Launcher.SingleInstance;
 using Jukebox.Launcher.Updates;
 using Microsoft.Extensions.DependencyInjection;
@@ -85,6 +89,12 @@ internal static class Program
         ILauncherLog log)
     {
         services.AddSingleton(log);
+        services.AddSingleton(new LauncherDirectories(dataDirectory));
+        services.AddSingleton<ILauncherSettingsStore>(_ =>
+            new JsonLauncherSettingsStore(LauncherPaths.SettingsPath(dataDirectory), log));
+        services.AddSingleton<IDesktopShell>(_ => new SystemDesktopShell(log));
+        services.AddSingleton<ILanAddressProvider, SystemLanAddressProvider>();
+        services.AddSingleton<INotifier, ToastNotifier>();
         services.AddSingleton<IServerProbe, HttpServerProbe>();
         services.AddSingleton<IVersionProvider, AssemblyVersionProvider>();
         services.AddSingleton<IAutostartService>(_ => AutostartServiceFactory.Create());
@@ -109,14 +119,39 @@ internal static class Program
         services.AddSingleton<IUpdateStatusBus, UpdateStatusBus>();
         services.AddSingleton<IArchiveDownloader>(serviceProvider =>
             new HttpArchiveDownloader(CreateDownloadHttpClient(serviceProvider)));
+        services.AddSingleton<IUpdateStateStore>(_ =>
+            new JsonUpdateStateStore(LauncherPaths.UpdateStatePath(dataDirectory), log));
+        services.AddSingleton<IPlaybackActivityProbe>(serviceProvider =>
+        {
+            var settings = serviceProvider.GetRequiredService<ILauncherSettingsStore>();
+
+            return new HttpPlaybackActivityProbe(() => settings.Current.Port);
+        });
+        services.AddSingleton<IPlaybackIdleGate>(serviceProvider =>
+            new PlaybackIdleGate(serviceProvider.GetRequiredService<IPlaybackActivityProbe>()));
         services.AddSingleton<IServerUpdater>(serviceProvider => new ServerUpdater(
             serviceProvider.GetRequiredService<IGitHubReleaseClient>(),
             serviceProvider.GetRequiredService<IPlatformAssetSelector>(),
             serviceProvider.GetRequiredService<IServerInstallation>(),
             serviceProvider.GetRequiredService<IArchiveDownloader>(),
             serviceProvider.GetRequiredService<IUpdateStatusBus>(),
-            serviceProvider.GetRequiredService<IServerProcessGate>(),
+            () => DateTimeOffset.UtcNow,
+            new ServerUpdaterCollaborators
+            {
+                ExecutableLocator = serviceProvider.GetRequiredService<IServerExecutableLocator>(),
+                IdleGate = serviceProvider.GetRequiredService<IPlaybackIdleGate>(),
+                Log = log,
+                ProcessGate = serviceProvider.GetRequiredService<IServerProcessGate>(),
+                StateStore = serviceProvider.GetRequiredService<IUpdateStateStore>(),
+            }));
+        services.AddSingleton<UpdateScheduler>(serviceProvider => new UpdateScheduler(
+            serviceProvider.GetRequiredService<IServerUpdater>(),
+            serviceProvider.GetRequiredService<ILauncherSettingsStore>(),
+            serviceProvider.GetRequiredService<IServerProcessManager>(),
+            serviceProvider.GetService<ILauncherSelfUpdater>(),
             log));
+        services.AddSingleton<IUpdateScheduler>(serviceProvider =>
+            serviceProvider.GetRequiredService<UpdateScheduler>());
     }
 
     // Returns null with lockFailed false when another launcher holds the lock.

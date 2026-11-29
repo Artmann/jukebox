@@ -4,15 +4,21 @@ namespace Jukebox.Launcher.Updates;
 
 public interface IUpdateStatusBus
 {
-    string Status { get; }
+    DateTimeOffset? LastCheckedAt { get; }
 
     LatestRelease? LatestServer { get; }
+
+    string Status { get; }
 
     event EventHandler<UpdateStatusChangedEventArgs>? StatusChanged;
 
     event EventHandler<LatestServerChangedEventArgs>? LatestServerChanged;
 
     void Publish(string status);
+
+    // Recorded before the status that reports the check's result, so a
+    // StatusChanged handler already sees the new time.
+    void SetLastChecked(DateTimeOffset checkedAt);
 
     void SetLatestServer(LatestRelease release);
 }

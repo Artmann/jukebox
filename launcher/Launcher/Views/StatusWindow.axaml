@@ -1,0 +1,153 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Jukebox.Launcher.ViewModels"
+        x:DataType="vm:StatusViewModel"
+        x:Class="Jukebox.Launcher.Views.StatusWindow"
+        Title="Jukebox"
+        Icon="/Assets/tray-running.ico"
+        Width="460"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen">
+
+    <TabControl Margin="8">
+        <TabItem Header="Status" AutomationProperties.AutomationId="status-tab">
+            <StackPanel Margin="8,12,8,8" Spacing="14">
+                <StackPanel Spacing="4">
+                    <TextBlock AutomationProperties.AutomationId="status-headline"
+                               Text="{Binding Headline}"
+                               FontSize="20"
+                               FontWeight="SemiBold" />
+                    <TextBlock AutomationProperties.AutomationId="status-detail"
+                               Text="{Binding Detail}"
+                               IsVisible="{Binding HasDetail}"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button AutomationProperties.AutomationId="status-open"
+                            Classes="accent"
+                            Content="Open Jukebox"
+                            Command="{Binding OpenJukeboxCommand}" />
+                    <Button AutomationProperties.AutomationId="status-restart"
+                            Content="Restart server"
+                            Command="{Binding RestartServerCommand}" />
+                    <Button AutomationProperties.AutomationId="status-open-logs"
+                            Content="Open logs folder"
+                            Command="{Binding OpenLogsCommand}" />
+                </StackPanel>
+
+                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                    <TextBlock Grid.Row="0" Grid.ColumnSpan="2"
+                               Text="On this computer"
+                               Opacity="0.7" />
+                    <SelectableTextBlock Grid.Row="1" Grid.Column="0"
+                                         AutomationProperties.AutomationId="status-local-address"
+                                         VerticalAlignment="Center"
+                                         Text="{Binding LocalAddress}" />
+                    <Button Grid.Row="1" Grid.Column="1"
+                            AutomationProperties.AutomationId="status-copy-local"
+                            Content="Copy"
+                            Command="{Binding CopyLocalAddressCommand}" />
+
+                    <TextBlock Grid.Row="2" Grid.ColumnSpan="2"
+                               Margin="0,10,0,0"
+                               Text="On phones, TVs and other computers on your network"
+                               Opacity="0.7" />
+                    <SelectableTextBlock Grid.Row="3" Grid.Column="0"
+                                         AutomationProperties.AutomationId="status-lan-address"
+                                         VerticalAlignment="Center"
+                                         IsVisible="{Binding HasLanAddress}"
+                                         Text="{Binding LanAddress}" />
+                    <Button Grid.Row="3" Grid.Column="1"
+                            AutomationProperties.AutomationId="status-copy-lan"
+                            IsVisible="{Binding HasLanAddress}"
+                            Content="Copy"
+                            Command="{Binding CopyLanAddressCommand}" />
+                    <TextBlock Grid.Row="3" Grid.ColumnSpan="2"
+                               AutomationProperties.AutomationId="status-no-lan"
+                               IsVisible="{Binding !HasLanAddress}"
+                               TextWrapping="Wrap"
+                               Text="This computer isn't connected to a network. Connect it to Wi-Fi or a cable to use Jukebox on other devices." />
+                    <Image Grid.Row="4" Grid.ColumnSpan="2"
+                           AutomationProperties.AutomationId="status-qr-code"
+                           Margin="0,8,0,0"
+                           Width="140"
+                           Height="140"
+                           HorizontalAlignment="Left"
+                           IsVisible="{Binding HasLanAddress}"
+                           Source="{Binding LanQrCode}" />
+                </Grid>
+
+                <TextBlock AutomationProperties.AutomationId="status-address-message"
+                           Text="{Binding AddressMessage}"
+                           Opacity="0.7" />
+
+                <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock AutomationProperties.AutomationId="status-server-installed"
+                                   Text="{Binding ServerInstalledDisplay}" />
+                        <TextBlock AutomationProperties.AutomationId="status-server-latest"
+                                   Text="{Binding ServerLatestDisplay}"
+                                   Opacity="0.6" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock AutomationProperties.AutomationId="status-launcher-installed"
+                                   Text="{Binding LauncherInstalledDisplay}" />
+                        <TextBlock AutomationProperties.AutomationId="status-launcher-latest"
+                                   Text="{Binding LauncherLatestDisplay}"
+                                   Opacity="0.6" />
+                    </StackPanel>
+                    <TextBlock AutomationProperties.AutomationId="status-last-checked"
+                               Text="{Binding LastCheckedDisplay}"
+                               Opacity="0.7" />
+                    <TextBlock AutomationProperties.AutomationId="status-update-status"
+                               Text="{Binding StatusDisplay}"
+                               TextWrapping="Wrap"
+                               Opacity="0.7" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button AutomationProperties.AutomationId="status-check-updates"
+                            Content="Check for updates"
+                            Command="{Binding CheckForUpdatesCommand}" />
+                    <Button AutomationProperties.AutomationId="status-restart-to-update"
+                            Content="Restart to update"
+                            IsVisible="{Binding HasLauncherUpdate}"
+                            Command="{Binding RestartToUpdateCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </TabItem>
+
+        <TabItem Header="Settings" AutomationProperties.AutomationId="settings-tab">
+            <StackPanel Margin="8,12,8,8" Spacing="14">
+                <CheckBox AutomationProperties.AutomationId="settings-start-at-login"
+                          Content="Start Jukebox when I log in"
+                          IsChecked="{Binding StartAtLogin}" />
+                <CheckBox AutomationProperties.AutomationId="settings-automatic-updates"
+                          Content="Install server updates automatically"
+                          IsChecked="{Binding AutomaticUpdates}" />
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Port" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBox AutomationProperties.AutomationId="settings-port"
+                                 Width="120"
+                                 Text="{Binding PortText}" />
+                        <Button AutomationProperties.AutomationId="settings-save-port"
+                                Content="Save port"
+                                Command="{Binding SavePortCommand}" />
+                    </StackPanel>
+                    <TextBlock Text="Changing the port restarts the server. Devices using the old address need the new one."
+                               TextWrapping="Wrap"
+                               Opacity="0.7" />
+                </StackPanel>
+
+                <TextBlock AutomationProperties.AutomationId="settings-message"
+                           Text="{Binding SettingsMessage}"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </TabItem>
+    </TabControl>
+
+</Window>

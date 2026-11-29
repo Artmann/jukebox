@@ -122,19 +122,22 @@ public sealed class SystemProcessFactory : IProcessFactory
             throw;
         }
 
-        AssignToJobObject(process);
+        // The process keeps a reference to its job object. When the last
+        // reference goes away the job's handle is finalized, and kill-on-close
+        // would terminate a server that is still running.
+        var job = AssignToJobObject(process);
 
         process.BeginErrorReadLine();
         process.BeginOutputReadLine();
 
-        return new SystemManagedProcess(process, logWriter, logLock);
+        return new SystemManagedProcess(process, logWriter, logLock, job);
     }
 
-    private void AssignToJobObject(Process process)
+    private WindowsJobObject? AssignToJobObject(Process process)
     {
         if (!OperatingSystem.IsWindows())
         {
-            return;
+            return null;
         }
 
         WindowsJobObject? job;
@@ -152,7 +155,7 @@ public sealed class SystemProcessFactory : IProcessFactory
 
         if (job is null)
         {
-            return;
+            return null;
         }
 
         try
@@ -165,6 +168,8 @@ public sealed class SystemProcessFactory : IProcessFactory
                 $"{error.Message} If the launcher crashes, the server (PID {process.Id}) "
                 + $"keeps running until the launcher starts again. Error code {error.NativeErrorCode}.");
         }
+
+        return job;
     }
 
     [SupportedOSPlatform("windows")]
@@ -205,12 +210,18 @@ public sealed class SystemProcessFactory : IProcessFactory
 
     private sealed class SystemManagedProcess : IManagedProcess
     {
+        private readonly WindowsJobObject? jobObject;
         private readonly object logLock;
         private readonly StreamWriter logWriter;
         private readonly Process process;
 
-        public SystemManagedProcess(Process process, StreamWriter logWriter, object logLock)
+        public SystemManagedProcess(
+            Process process,
+            StreamWriter logWriter,
+            object logLock,
+            WindowsJobObject? jobObject)
         {
+            this.jobObject = jobObject;
             this.process = process;
             this.logWriter = logWriter;
             this.logLock = logLock;
@@ -220,6 +231,7 @@ public sealed class SystemProcessFactory : IProcessFactory
 
         public void Dispose()
         {
+            GC.KeepAlive(jobObject);
             process.Dispose();
 
             lock (logLock)

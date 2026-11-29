@@ -1,0 +1,29 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Jukebox.Launcher.Views.ToastWindow"
+        Title="Jukebox"
+        Width="340"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowActivated="False"
+        ShowInTaskbar="False"
+        SystemDecorations="BorderOnly"
+        Topmost="True">
+
+    <Grid ColumnDefinitions="Auto,*" Margin="16">
+        <Image Grid.Column="0"
+               Width="32"
+               Height="32"
+               VerticalAlignment="Top"
+               Source="/Assets/tray-running.png" />
+        <StackPanel Grid.Column="1" Margin="12,0,0,0" Spacing="4">
+            <TextBlock x:Name="TitleText"
+                       AutomationProperties.AutomationId="toast-title"
+                       FontWeight="SemiBold" />
+            <TextBlock x:Name="MessageText"
+                       AutomationProperties.AutomationId="toast-message"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+
+</Window>
