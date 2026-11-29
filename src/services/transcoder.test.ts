@@ -258,6 +258,138 @@ describe('startTranscode', () => {
   })
 })
 
+describe('session status', () => {
+  it('starts out as starting', () => {
+    const session = startTranscode({
+      fileId: 'movie-20',
+      filePath: '/tmp/sample.mkv',
+      profileId: 1,
+      runConversion: pendingConversion
+    })
+
+    expect(session.status).toEqual('starting')
+  })
+
+  it('becomes ready once the first playlist is on disk', async () => {
+    const session = startTranscode({
+      fileId: 'movie-21',
+      filePath: '/tmp/sample.mkv',
+      profileId: 1,
+      runConversion: pendingConversion
+    })
+
+    writeFileSync(session.playlistPath, '#EXTM3U\n')
+
+    await session.readyPromise
+    await Promise.resolve()
+
+    expect(session.status).toEqual('ready')
+  })
+
+  it('becomes complete when the conversion finishes', async () => {
+    const session = startTranscode({
+      fileId: 'movie-22',
+      filePath: '/tmp/sample.mkv',
+      profileId: 1,
+      runConversion: () => ({
+        cancel: vi.fn(async () => {}),
+        promise: Promise.resolve()
+      })
+    })
+
+    writeFileSync(session.playlistPath, '#EXTM3U\n')
+
+    await session.readyPromise
+    await Promise.resolve()
+
+    // Finishing before the playlist poll noticed must not be undone by it.
+    expect(session.status).toEqual('complete')
+  })
+
+  it('becomes failed when the conversion fails', async () => {
+    const session = startTranscode({
+      fileId: 'movie-23',
+      filePath: '/tmp/sample.mkv',
+      profileId: 1,
+      runConversion: () => ({
+        cancel: vi.fn(async () => {}),
+        promise: Promise.reject(new Error('no decodable audio track'))
+      })
+    })
+
+    await expect(session.readyPromise).rejects.toThrow()
+
+    expect(session.status).toEqual('failed')
+  })
+
+  it('becomes failed when the conversion dies after the first playlist was written', async () => {
+    let failConversion: (error: Error) => void = () => {}
+
+    const session = startTranscode({
+      fileId: 'movie-24',
+      filePath: '/tmp/sample.mkv',
+      profileId: 1,
+      runConversion: () => ({
+        cancel: vi.fn(async () => {}),
+        promise: new Promise<void>((_resolve, reject) => {
+          failConversion = reject
+        })
+      })
+    })
+
+    writeFileSync(session.playlistPath, '#EXTM3U\n')
+
+    await session.readyPromise
+    await Promise.resolve()
+
+    failConversion(new Error('corrupt packet'))
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(session.status).toEqual('failed')
+  })
+
+  it('starts a fresh conversion when a failed session is requested again', async () => {
+    const cancel = vi.fn(async () => {})
+    const runConversion = vi
+      .fn(pendingConversion)
+      .mockImplementationOnce(() => ({
+        cancel,
+        promise: Promise.reject(new Error('no decodable audio track'))
+      }))
+
+    const failed = startTranscode({
+      fileId: 'movie-25',
+      filePath: '/tmp/sample.mkv',
+      profileId: 1,
+      runConversion,
+      startSeconds: 600
+    })
+
+    await expect(failed.readyPromise).rejects.toThrow()
+
+    const retried = startTranscode({
+      fileId: 'movie-25',
+      filePath: '/tmp/sample.mkv',
+      profileId: 1,
+      runConversion,
+      startSeconds: 600
+    })
+
+    expect({
+      conversions: runConversion.mock.calls.length,
+      failedSessionCancels: cancel.mock.calls.length,
+      isSameSession: retried === failed,
+      status: retried.status
+    }).toEqual({
+      conversions: 2,
+      failedSessionCancels: 1,
+      isSameSession: false,
+      status: 'starting'
+    })
+  })
+})
+
 describe('waitForPlaylistContent', () => {
   let workingDirectory: string
 

@@ -119,14 +119,58 @@ export function waitForPlaylistContent(
 const reapIdleMs = 30 * 60 * 1000
 const reaperIntervalMs = 5 * 60 * 1000
 
+// The life of a transcode session:
+//
+//   starting ──► ready ──► complete
+//       │          │
+//       └──────────┴─────► failed
+//
+// `starting` is waiting for the first playlist, `ready` has output a player
+// can begin on while the conversion keeps writing, `complete` has written
+// everything, and `failed` will never write anything more. `complete` and
+// `failed` are final: a session never leaves them, it is replaced.
+export type TranscodeSessionStatus = 'complete' | 'failed' | 'ready' | 'starting'
+
+const sessionTransitions: Record<
+  TranscodeSessionStatus,
+  ReadonlyArray<TranscodeSessionStatus>
+> = {
+  complete: [],
+  failed: [],
+  ready: ['complete', 'failed'],
+  // A short file can finish converting before the playlist poll notices it,
+  // so `starting` can go straight to `complete`.
+  starting: ['complete', 'failed', 'ready']
+}
+
 export interface TranscodeSession {
   fileId: string
   cancel: () => Promise<void>
   lastAccessedAt: number
   playlistPath: string
   startSeconds: number
+  status: TranscodeSessionStatus
   tempDir: string
   readyPromise: Promise<void>
+}
+
+function transitionSession(
+  session: TranscodeSession,
+  next: TranscodeSessionStatus
+): void {
+  if (!sessionTransitions[session.status].includes(next)) {
+    return
+  }
+
+  session.status = next
+}
+
+/**
+ * Whether the session can still write output that isn't on disk yet. Once it
+ * can't, waiting for a missing playlist or segment is pointless.
+ */
+export function isSessionProducing(session: TranscodeSession): boolean {
+  return session.status === 'ready' || session.status === 'starting'
 }
 
 const sessions = new Map<string, TranscodeSession>()
@@ -542,18 +586,27 @@ export function startTranscode({
   const existing = sessions.get(key)
 
   if (existing) {
-    if (existing.startSeconds === startSeconds) {
+    const isSamePosition = existing.startSeconds === startSeconds
+
+    if (isSamePosition && existing.status !== 'failed') {
       existing.lastAccessedAt = Date.now()
 
       return existing
     }
 
-    // The viewer seeked. One conversion per viewer and file: cancel the old
-    // one instead of leaving it running, or every seek would leave another
-    // conversion burning CPU for output nobody will request again.
-    logger.info(
-      `Restarting transcode for ${key} at ${startSeconds}s (was ${existing.startSeconds}s)`
-    )
+    if (isSamePosition) {
+      // Handing a failed session back would answer every retry with the same
+      // stored failure for as long as the viewer keeps trying, so a retry
+      // gets a fresh conversion instead.
+      logger.info(`Retrying failed transcode for ${key} at ${startSeconds}s`)
+    } else {
+      // The viewer seeked. One conversion per viewer and file: cancel the old
+      // one instead of leaving it running, or every seek would leave another
+      // conversion burning CPU for output nobody will request again.
+      logger.info(
+        `Restarting transcode for ${key} at ${startSeconds}s (was ${existing.startSeconds}s)`
+      )
+    }
 
     stopSession(key)
   }
@@ -595,9 +648,23 @@ export function startTranscode({
     lastAccessedAt: Date.now(),
     playlistPath,
     startSeconds,
+    status: 'starting',
     tempDir,
     readyPromise
   }
+
+  // A conversion that dies after the first playlist was written leaves the
+  // session ready-looking but dead, so the conversion's own outcome is tracked
+  // as well as the wait for the first playlist.
+  conversionPromise.then(
+    () => transitionSession(session, 'complete'),
+    () => transitionSession(session, 'failed')
+  )
+
+  readyPromise.then(
+    () => transitionSession(session, 'ready'),
+    () => transitionSession(session, 'failed')
+  )
 
   sessions.set(key, session)
 
