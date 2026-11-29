@@ -12,6 +12,7 @@ import { Database } from '../../database/layer'
 import {
   findSeekStart,
   getSession,
+  isSessionProducing,
   resolveFile,
   startTranscode,
   waitForPath,
@@ -179,6 +180,11 @@ const serveSegment = (startSeconds: number) =>
 
     const segmentPath = path.join(session.tempDir, segment)
 
+    // A session that has stopped writing will never produce a missing asset,
+    // so only a live one is worth waiting on. Without this a conversion that
+    // died mid-file would hold every request open for the full wait.
+    const waitMs = isSessionProducing(session) ? 15_000 : 0
+
     // The media playlist is rewritten (truncated + rewritten + closed) on
     // every new segment for the lifetime of a "live" conversion, so its
     // content — not just its existence — needs to be polled for: a GET
@@ -187,12 +193,12 @@ const serveSegment = (startSeconds: number) =>
     // so existence alone is enough for those.
     if (contentType === playlistContentType) {
       const content = yield* internalTryPromise(() =>
-        waitForPlaylistContent(segmentPath, 15_000, 100)
+        waitForPlaylistContent(segmentPath, waitMs, 100)
       )
 
       if (content === null) {
         console.warn(
-          `[transcode] Playlist not ready after 15s: fileId=${fileId} profileId=${profileId}`
+          `[transcode] Playlist not ready: fileId=${fileId} profileId=${profileId}`
         )
 
         return yield* jsonError(404, 'Playlist not ready')
@@ -209,12 +215,12 @@ const serveSegment = (startSeconds: number) =>
     // Wait briefly for the asset to appear if the conversion hasn't produced
     // it yet.
     const ready = yield* internalTryPromise(() =>
-      waitForPath(segmentPath, 15_000, 200)
+      waitForPath(segmentPath, waitMs, 200)
     )
 
     if (!ready) {
       console.warn(
-        `[transcode] Segment not ready after 15s: fileId=${fileId} profileId=${profileId} segment=${segment}`
+        `[transcode] Segment not ready: fileId=${fileId} profileId=${profileId} segment=${segment}`
       )
 
       return yield* jsonError(404, 'Segment not ready')
