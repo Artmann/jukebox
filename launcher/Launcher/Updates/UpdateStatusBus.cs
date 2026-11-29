@@ -6,6 +6,7 @@ public sealed class UpdateStatusBus : IUpdateStatusBus
 {
     private readonly object lockObject = new();
 
+    private DateTimeOffset? lastCheckedAt;
     private LatestRelease? latestServer;
     private string status = string.Empty;
 
@@ -16,6 +17,17 @@ public sealed class UpdateStatusBus : IUpdateStatusBus
             lock (lockObject)
             {
                 return status;
+            }
+        }
+    }
+
+    public DateTimeOffset? LastCheckedAt
+    {
+        get
+        {
+            lock (lockObject)
+            {
+                return lastCheckedAt;
             }
         }
     }
@@ -45,6 +57,14 @@ public sealed class UpdateStatusBus : IUpdateStatusBus
         }
 
         StatusChanged?.Invoke(this, new UpdateStatusChangedEventArgs(status));
+    }
+
+    public void SetLastChecked(DateTimeOffset checkedAt)
+    {
+        lock (lockObject)
+        {
+            lastCheckedAt = checkedAt;
+        }
     }
 
     public void SetLatestServer(LatestRelease release)

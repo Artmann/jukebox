@@ -3,24 +3,10 @@
              x:Class="Jukebox.Launcher.App"
              RequestedThemeVariant="Default">
 
+    <!-- The tray icon and its menu are built in App.axaml.cs, because the
+         status line, icon and check marks change while the launcher runs. -->
     <Application.Styles>
         <FluentTheme />
     </Application.Styles>
-
-    <TrayIcon.Icons>
-        <TrayIcons>
-            <TrayIcon Icon="/Assets/tray-icon.ico"
-                      ToolTipText="Jukebox">
-                <TrayIcon.Menu>
-                    <NativeMenu>
-                        <NativeMenuItem Header="About Jukebox" Click="OnAboutClicked" />
-                        <NativeMenuItem Header="Restart server" Click="OnRestartServerClicked" />
-                        <NativeMenuItemSeparator />
-                        <NativeMenuItem Header="Quit" Click="OnQuitClicked" />
-                    </NativeMenu>
-                </TrayIcon.Menu>
-            </TrayIcon>
-        </TrayIcons>
-    </TrayIcon.Icons>
 
 </Application>

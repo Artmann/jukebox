@@ -1,47 +1,154 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls.ApplicationLifetimes;
 using Jukebox.Launcher.Logging;
+using Jukebox.Launcher.Network;
+using Jukebox.Launcher.Notifications;
+using Jukebox.Launcher.Platform;
 using Jukebox.Launcher.Server;
+using Jukebox.Launcher.Settings;
 using Jukebox.Launcher.Updates;
 using Jukebox.Launcher.ViewModels;
 using Jukebox.Launcher.Views;
 
 namespace Jukebox.Launcher;
 
-public sealed class LauncherActions
+// The launcher's optional collaborators. Leaving one out turns the actions
+// that need it into no-ops, which keeps tests focused.
+public sealed record LauncherActionsDependencies
 {
+    public static LauncherActionsDependencies None { get; } = new();
+
+    public ILanAddressProvider? LanAddresses { get; init; }
+
+    public ILauncherLog Log { get; init; } = NullLauncherLog.Instance;
+
+    public string? LogsDirectory { get; init; }
+
+    public INotifier? Notifier { get; init; }
+
+    public IServerProcessManager? ProcessManager { get; init; }
+
+    public IUpdateScheduler? Scheduler { get; init; }
+
+    public ILauncherSelfUpdater? SelfUpdater { get; init; }
+
+    public IServerInstallation? ServerInstallation { get; init; }
+
+    public ILauncherSettingsStore? Settings { get; init; }
+
+    public IDesktopShell? Shell { get; init; }
+
+    public IUpdateStatusBus? StatusBus { get; init; }
+}
+
+public sealed class LauncherActions : ILauncherActions
+{
+    private readonly LauncherActionsDependencies dependencies;
     private readonly IClassicDesktopStyleApplicationLifetime lifetime;
-    private readonly ILauncherLog log;
-    private readonly IServerProcessManager? processManager;
-    private readonly IServerInstallation? serverInstallation;
-    private readonly IUpdateStatusBus? statusBus;
     private readonly IVersionProvider versionProvider;
 
-    private AboutWindow? aboutWindow;
+    private StatusWindow? statusWindow;
 
     public LauncherActions(
         IClassicDesktopStyleApplicationLifetime lifetime,
         IVersionProvider versionProvider)
-        : this(lifetime, versionProvider, null, null)
+        : this(lifetime, versionProvider, LauncherActionsDependencies.None)
     {
     }
 
     public LauncherActions(
         IClassicDesktopStyleApplicationLifetime lifetime,
         IVersionProvider versionProvider,
-        IServerInstallation? serverInstallation,
-        IUpdateStatusBus? statusBus,
-        IServerProcessManager? processManager = null,
-        ILauncherLog? log = null)
+        LauncherActionsDependencies dependencies)
     {
+        ArgumentNullException.ThrowIfNull(lifetime);
+        ArgumentNullException.ThrowIfNull(versionProvider);
+        ArgumentNullException.ThrowIfNull(dependencies);
+
         this.lifetime = lifetime;
         this.versionProvider = versionProvider;
-        this.serverInstallation = serverInstallation;
-        this.statusBus = statusBus;
-        this.processManager = processManager;
-        this.log = log ?? NullLauncherLog.Instance;
+        this.dependencies = dependencies;
+    }
+
+    private int Port => dependencies.Settings?.Current.Port ?? LauncherSettings.Default.Port;
+
+    public Task CheckForUpdates()
+    {
+        var scheduler = dependencies.Scheduler;
+
+        if (scheduler is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        // The status window shows the check's progress and result.
+        ShowStatus();
+
+        return Task.Run(async () =>
+        {
+            try
+            {
+                await scheduler.CheckNowAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                dependencies.Log.Error($"Checking for updates failed: {error.Message}");
+            }
+        });
+    }
+
+    public bool CopyLanAddress()
+    {
+        var address = dependencies.LanAddresses?.FindAddress();
+
+        if (address is null)
+        {
+            return false;
+        }
+
+        var url = ServerAddresses.Lan(address, Port);
+
+        if (!CopyText(url))
+        {
+            return false;
+        }
+
+        dependencies.Notifier?.Show(
+            "Address copied",
+            $"Open {url} on a phone, TV or computer on the same network.");
+
+        return true;
+    }
+
+    public bool CopyText(string text) => dependencies.Shell?.CopyText(text) ?? false;
+
+    // Opening the browser on a server that isn't up only shows an error page,
+    // so the status window, which says what's wrong, opens instead.
+    public void OpenJukebox()
+    {
+        var state = dependencies.ProcessManager?.State;
+
+        if (state is not null and not ServerProcessState.Running)
+        {
+            ShowStatus();
+
+            return;
+        }
+
+        dependencies.Shell?.OpenUrl(ServerAddresses.Local(Port));
+    }
+
+    public void OpenLogsFolder()
+    {
+        if (dependencies.LogsDirectory is null)
+        {
+            return;
+        }
+
+        dependencies.Shell?.OpenFolder(dependencies.LogsDirectory);
     }
 
     public void Quit() => lifetime.Shutdown();
@@ -50,6 +157,8 @@ public sealed class LauncherActions
     // server shuts down. Progress shows up through the state events.
     public Task RestartServer()
     {
+        var processManager = dependencies.ProcessManager;
+
         if (processManager is null)
         {
             return Task.CompletedTask;
@@ -63,49 +172,76 @@ public sealed class LauncherActions
             }
             catch (Exception error)
             {
-                log.Error($"Restarting the server failed: {error.Message}");
+                dependencies.Log.Error($"Restarting the server failed: {error.Message}");
             }
         });
     }
 
+    public void RestartToUpdate() => dependencies.SelfUpdater?.ApplyAndRestart();
+
+    void ILauncherActions.ShowStatus() => ShowStatus();
+
     // A second click, or a second launch, brings the open window forward
     // instead of stacking another copy on top of it.
-    public AboutWindow ShowAbout()
+    public StatusWindow ShowStatus()
     {
-        if (aboutWindow is not null)
+        if (statusWindow is not null)
         {
-            aboutWindow.Activate();
+            statusWindow.Activate();
 
-            return aboutWindow;
+            return statusWindow;
         }
 
-        var installedServer = serverInstallation?.GetInstalled();
-        var latestServer = statusBus?.LatestServer;
-
-        var window = new AboutWindow
+        var window = new StatusWindow
         {
-            DataContext = new AboutViewModel(
+            DataContext = new StatusViewModel(
                 versionProvider.Current,
-                null,
-                installedServer,
-                latestServer,
-                statusBus,
-                processManager),
+                new StatusSources
+                {
+                    Actions = this,
+                    LanAddresses = dependencies.LanAddresses,
+                    ProcessManager = dependencies.ProcessManager,
+                    SelfUpdater = dependencies.SelfUpdater,
+                    ServerInstallation = dependencies.ServerInstallation,
+                    Settings = dependencies.Settings,
+                    StatusBus = dependencies.StatusBus,
+                }),
         };
 
         window.Closed += (_, _) =>
         {
             (window.DataContext as IDisposable)?.Dispose();
 
-            if (ReferenceEquals(aboutWindow, window))
+            if (ReferenceEquals(statusWindow, window))
             {
-                aboutWindow = null;
+                statusWindow = null;
             }
         };
 
-        aboutWindow = window;
+        statusWindow = window;
         window.Show();
 
         return window;
+    }
+
+    public void ToggleStartAtLogin()
+    {
+        var settings = dependencies.Settings;
+
+        if (settings is null)
+        {
+            return;
+        }
+
+        try
+        {
+            settings.Save(settings.Current with { StartAtLogin = !settings.Current.StartAtLogin });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            dependencies.Log.Error(
+                $"Couldn't save the start at login setting: {error.Message}. "
+                + "Check that you can write to the Jukebox folder, then try again.");
+        }
     }
 }

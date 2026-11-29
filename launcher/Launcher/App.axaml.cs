@@ -10,8 +10,13 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using Jukebox.Launcher.Autostart;
 using Jukebox.Launcher.Logging;
+using Jukebox.Launcher.Network;
+using Jukebox.Launcher.Notifications;
+using Jukebox.Launcher.Platform;
 using Jukebox.Launcher.Server;
+using Jukebox.Launcher.Settings;
 using Jukebox.Launcher.SingleInstance;
+using Jukebox.Launcher.Tray;
 using Jukebox.Launcher.Updates;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -25,11 +30,14 @@ public partial class App : Application
 
     private static IServiceProvider? configuredServices;
 
+    private readonly List<IDisposable> subscriptions = new();
     private readonly List<PosixSignalRegistration> signalRegistrations = new();
+    private readonly TrayIconImages trayIconImages = new();
 
     private LauncherActions? actions;
     private ILauncherLog log = NullLauncherLog.Instance;
-    private CancellationTokenSource? updateCheckCancellation;
+    private TrayIcon? trayIcon;
+    private TrayMenu? trayMenu;
 
     public App()
     {
@@ -47,37 +55,122 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        var desktop = ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+
+        if (desktop is not null)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-
             log = Services.GetService<ILauncherLog>() ?? NullLauncherLog.Instance;
+            actions = CreateActions(desktop);
+        }
 
-            var versionProvider = Services.GetRequiredService<IVersionProvider>();
-            var serverInstallation = Services.GetService<IServerInstallation>();
-            var statusBus = Services.GetService<IUpdateStatusBus>();
+        CreateTrayIcon();
+
+        if (desktop is not null)
+        {
             var processManager = Services.GetService<IServerProcessManager>();
 
-            actions = new LauncherActions(
-                desktop,
-                versionProvider,
-                serverInstallation,
-                statusBus,
-                processManager,
-                log);
-
-            updateCheckCancellation = new CancellationTokenSource();
-
-            log.Info($"Launcher {versionProvider.Current} started.");
+            log.Info($"Launcher {Services.GetRequiredService<IVersionProvider>().Current} started.");
 
             ListenForActivation();
             ListenForTerminationSignals(desktop);
-            TryEnableAutostart();
+            ListenForServerState(processManager);
+            ListenForSettings();
+            ListenForLauncherUpdates();
+            StartNotifications(processManager);
+            ApplyStartAtLogin(Services.GetService<ILauncherSettingsStore>()?.Current.StartAtLogin ?? true);
             StartServer(desktop, processManager);
-            StartBackgroundUpdateCheck();
+            StartUpdateScheduler();
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private void ApplyPort(int port)
+    {
+        var manager = Services.GetService<ServerProcessManager>();
+
+        if (manager is null || manager.Port == port)
+        {
+            return;
+        }
+
+        manager.Port = port;
+        log.Info($"The port changed to {port}. Restarting the server.");
+        _ = actions?.RestartServer();
+    }
+
+    // Enable runs on every launch even when it's already on, which repairs
+    // the entry if the launcher was moved or updated to a new folder.
+    private void ApplyStartAtLogin(bool enabled)
+    {
+        var autostart = Services.GetService<IAutostartService>();
+
+        if (autostart is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (enabled)
+            {
+                autostart.Enable();
+            }
+            else if (autostart.IsEnabled())
+            {
+                autostart.Disable();
+            }
+        }
+        catch (Exception error)
+        {
+            var action = enabled ? "turn on" : "turn off";
+
+            log.Error(
+                $"Couldn't {action} start at login: {error.Message}. "
+                + "Try again from the tray menu, or change it in your system's startup apps settings.");
+        }
+    }
+
+    private LauncherActions CreateActions(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        return new LauncherActions(
+            desktop,
+            Services.GetRequiredService<IVersionProvider>(),
+            new LauncherActionsDependencies
+            {
+                LanAddresses = Services.GetService<ILanAddressProvider>(),
+                Log = log,
+                LogsDirectory = Services.GetService<LauncherDirectories>()?.Logs,
+                Notifier = Services.GetService<INotifier>(),
+                ProcessManager = Services.GetService<IServerProcessManager>(),
+                Scheduler = Services.GetService<IUpdateScheduler>(),
+                SelfUpdater = Services.GetService<ILauncherSelfUpdater>(),
+                ServerInstallation = Services.GetService<IServerInstallation>(),
+                Settings = Services.GetService<ILauncherSettingsStore>(),
+                Shell = Services.GetService<IDesktopShell>(),
+                StatusBus = Services.GetService<IUpdateStatusBus>(),
+            });
+    }
+
+    private void CreateTrayIcon()
+    {
+        trayMenu = new TrayMenu(actions);
+        trayMenu.SetStartAtLogin(Services.GetService<ILauncherSettingsStore>()?.Current.StartAtLogin ?? true);
+        trayMenu.SetReadyLauncherVersion(Services.GetService<ILauncherSelfUpdater>()?.ReadyVersion);
+
+        trayIcon = new TrayIcon
+        {
+            Icon = trayIconImages.Get(TrayIconKind.Busy),
+            Menu = trayMenu.Menu,
+            ToolTipText = "Jukebox: Starting",
+        };
+
+        // A left click opens Jukebox on Windows and Linux. macOS shows the
+        // menu instead and never raises Clicked.
+        trayIcon.Clicked += (_, _) => actions?.OpenJukebox();
+
+        TrayIcon.SetIcons(this, new TrayIcons { trayIcon });
     }
 
     private void ListenForActivation()
@@ -89,7 +182,69 @@ public partial class App : Application
             return;
         }
 
-        activationSource.Activated += (_, _) => Dispatcher.UIThread.Post(() => actions?.ShowAbout());
+        activationSource.Activated += (_, _) => Dispatcher.UIThread.Post(() => actions?.ShowStatus());
+    }
+
+    private void ListenForLauncherUpdates()
+    {
+        var selfUpdater = Services.GetService<ILauncherSelfUpdater>();
+
+        if (selfUpdater is null)
+        {
+            return;
+        }
+
+        selfUpdater.ReadyVersionChanged += (_, _) =>
+        {
+            var version = selfUpdater.ReadyVersion;
+
+            Dispatcher.UIThread.Post(() => trayMenu?.SetReadyLauncherVersion(version));
+        };
+    }
+
+    private void ListenForServerState(IServerProcessManager? processManager)
+    {
+        if (processManager is null)
+        {
+            return;
+        }
+
+        processManager.StateChanged += (_, eventArguments) =>
+        {
+            var state = eventArguments.State;
+            var detail = eventArguments.Detail;
+
+            Dispatcher.UIThread.Post(() => ShowServerState(state, detail));
+        };
+
+        ShowServerState(processManager.State, processManager.StateDetail);
+    }
+
+    private void ListenForSettings()
+    {
+        var settings = Services.GetService<ILauncherSettingsStore>();
+
+        if (settings is null)
+        {
+            return;
+        }
+
+        settings.Changed += (_, eventArguments) => Dispatcher.UIThread.Post(() =>
+        {
+            var previous = eventArguments.Previous;
+            var current = eventArguments.Current;
+
+            if (previous.StartAtLogin != current.StartAtLogin)
+            {
+                ApplyStartAtLogin(current.StartAtLogin);
+                trayMenu?.SetStartAtLogin(current.StartAtLogin);
+            }
+
+            if (previous.Port != current.Port)
+            {
+                ApplyPort(current.Port);
+            }
+        });
     }
 
     // Logging out on macOS and Linux sends SIGTERM. Turning it into a normal
@@ -111,80 +266,58 @@ public partial class App : Application
         }
     }
 
-    private void OnAboutClicked(object? sender, EventArgs eventArguments) => actions?.ShowAbout();
-
-    private void OnQuitClicked(object? sender, EventArgs eventArguments) => actions?.Quit();
-
-    private void OnRestartServerClicked(object? sender, EventArgs eventArguments) =>
-        _ = actions?.RestartServer();
-
-    private void StartBackgroundUpdateCheck()
+    private void ShowServerState(ServerProcessState state, string detail)
     {
-        var updater = Services.GetService<IServerUpdater>();
+        var port = Services.GetService<ILauncherSettingsStore>()?.Current.Port ?? LauncherSettings.Default.Port;
+        var status = TrayStatus.From(state, detail, port);
 
-        if (updater is null)
+        trayMenu?.Update(status);
+
+        if (trayIcon is null)
         {
             return;
         }
 
-        var token = updateCheckCancellation is null
-            ? CancellationToken.None
-            : updateCheckCancellation.Token;
+        trayIcon.Icon = trayIconImages.Get(status.Icon);
+        trayIcon.ToolTipText = Truncate(status.Tooltip);
+    }
 
-        _ = Task.Run(
-            async () =>
-            {
-                try
-                {
-                    await updater.UpdateIfNewerAsync(token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (Exception error)
-                {
-                    log.Error($"Background update check failed: {error.Message}");
-                }
-            },
-            token);
+    private void StartNotifications(IServerProcessManager? processManager)
+    {
+        var notifier = Services.GetService<INotifier>();
+
+        if (notifier is not null)
+        {
+            subscriptions.Add(new LauncherNotifications(
+                notifier,
+                processManager,
+                Services.GetService<IUpdateScheduler>()));
+        }
+
+        var settings = Services.GetService<ILauncherSettingsStore>();
+        var shell = Services.GetService<IDesktopShell>();
+
+        if (processManager is not null && settings is not null && shell is not null)
+        {
+            subscriptions.Add(new FirstRunWelcome(processManager, settings, shell, log));
+        }
     }
 
     private void StartServer(
         IClassicDesktopStyleApplicationLifetime desktop,
         IServerProcessManager? processManager)
     {
+        var manager = Services.GetService<ServerProcessManager>();
+        var settings = Services.GetService<ILauncherSettingsStore>();
+
+        if (manager is not null && settings is not null)
+        {
+            manager.Port = settings.Current.Port;
+        }
+
         // Exit, not ShutdownRequested: Shutdown() from the Quit item skips
         // ShutdownRequested, which used to leave the server running.
-        desktop.Exit += (_, _) =>
-        {
-            updateCheckCancellation?.Cancel();
-
-            foreach (var registration in signalRegistrations)
-            {
-                registration.Dispose();
-            }
-
-            if (processManager is null)
-            {
-                return;
-            }
-
-            try
-            {
-                if (!processManager.StopAsync(CancellationToken.None).Wait(ShutdownTimeout))
-                {
-                    log.Error(
-                        $"The server didn't stop within {ShutdownTimeout.TotalSeconds} seconds "
-                        + "while the launcher was quitting.");
-                }
-            }
-            catch (Exception error)
-            {
-                log.Error($"Could not stop the server cleanly: {error.Message}");
-            }
-
-            log.Info("Launcher exited.");
-        };
+        desktop.Exit += (_, _) => StopEverything(processManager);
 
         if (processManager is null)
         {
@@ -204,17 +337,70 @@ public partial class App : Application
         });
     }
 
-    private void TryEnableAutostart()
+    private void StartUpdateScheduler()
     {
-        try
+        var scheduler = Services.GetService<UpdateScheduler>();
+
+        if (scheduler is null)
         {
-            Services.GetRequiredService<IAutostartService>().Enable();
+            return;
         }
-        catch (Exception error)
+
+        _ = Task.Run(async () =>
         {
-            log.Error(
-                $"Couldn't turn on start at login: {error.Message}. "
-                + "Jukebox still runs now, but you'll need to open it yourself after restarting.");
-        }
+            try
+            {
+                await scheduler.RunAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                log.Error($"Automatic update checks stopped: {error.Message}. Restart Jukebox to turn them back on.");
+            }
+        });
     }
+
+    private void StopEverything(IServerProcessManager? processManager)
+    {
+        Services.GetService<UpdateScheduler>()?.Dispose();
+
+        foreach (var subscription in subscriptions)
+        {
+            subscription.Dispose();
+        }
+
+        foreach (var registration in signalRegistrations)
+        {
+            registration.Dispose();
+        }
+
+        if (processManager is not null)
+        {
+            try
+            {
+                if (!processManager.StopAsync(CancellationToken.None).Wait(ShutdownTimeout))
+                {
+                    log.Error(
+                        $"The server didn't stop within {ShutdownTimeout.TotalSeconds} seconds "
+                        + "while the launcher was quitting.");
+                }
+            }
+            catch (Exception error)
+            {
+                log.Error($"Could not stop the server cleanly: {error.Message}");
+            }
+        }
+
+        // A downloaded launcher update installs once this process is gone.
+        var selfUpdater = Services.GetService<ILauncherSelfUpdater>();
+
+        if (selfUpdater?.ReadyVersion is not null)
+        {
+            selfUpdater.ApplyOnExit();
+        }
+
+        log.Info("Launcher exited.");
+    }
+
+    // Windows cuts tray tooltips off at 127 characters.
+    private static string Truncate(string text) => text.Length <= 120 ? text : text[..119] + "…";
 }

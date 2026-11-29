@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jukebox.Launcher.Server;
@@ -57,7 +58,7 @@ public class ServerProcessManagerTests
         Assert.Equal(ServerProcessState.Failed, manager.State);
         Assert.Equal(
             $"Server executable not found in {workspace.InstallDirectory}. "
-            + "Restart the launcher to repair the installation.",
+            + "Choose Check for updates in the tray menu to reinstall it.",
             manager.StateDetail);
     }
 
@@ -448,7 +449,7 @@ public class ServerProcessManagerTests
         Assert.Equal(ServerProcessState.Failed, manager.State);
         Assert.Equal(
             "Jukebox couldn't start because port 1990 is already in use by another program. "
-            + "Close that program, then choose Restart server from the tray menu.",
+            + "Close that program or pick another port in Settings, then choose Restart server from the tray menu.",
             manager.StateDetail);
         Assert.Empty(workspace.Factory.Started);
     }
@@ -468,6 +469,23 @@ public class ServerProcessManagerTests
                 ["PORT"] = "1990",
             },
             workspace.Factory.StartInfos[0].Environment);
+    }
+
+    [Fact]
+    public async Task UsesANewPortAfterARestart()
+    {
+        using var workspace = new Workspace();
+        var manager = workspace.BuildManager();
+
+        await manager.StartAsync(CancellationToken.None);
+
+        manager.Port = 2001;
+
+        await manager.RestartAsync(CancellationToken.None);
+
+        Assert.Equal(
+            new[] { "1990", "2001" },
+            workspace.Factory.StartInfos.Select(startInfo => startInfo.Environment["PORT"]).ToArray());
     }
 
     [Fact]

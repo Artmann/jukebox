@@ -56,4 +56,13 @@ public static class LauncherPaths
 
     public static string LockFilePath(string dataDirectory) =>
         Path.Combine(dataDirectory, "launcher.lock");
+
+    public static string LogsDirectory(string dataDirectory) =>
+        Path.Combine(dataDirectory, "logs");
+
+    public static string SettingsPath(string dataDirectory) =>
+        Path.Combine(dataDirectory, "launcher-settings.json");
+
+    public static string UpdateStatePath(string dataDirectory) =>
+        Path.Combine(dataDirectory, "update-state.json");
 }

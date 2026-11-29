@@ -24,6 +24,7 @@
     <PackageReference Include="Avalonia.Diagnostics" Version="11.2.*" Condition="'$(Configuration)' == 'Debug'" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.*" />
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -31,8 +32,7 @@
   </PropertyGroup>
 
   <Target Name="ReadVersionFromPackageJson" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo;CoreCompile">
-    <Error Condition="!Exists('$(RepoRootPackageJson)')"
-           Text="package.json not found at $(RepoRootPackageJson). The launcher must be built from inside the jukebox repo so the version can be sourced from the root package.json." />
+    <Error Condition="!Exists('$(RepoRootPackageJson)')" Text="package.json not found at $(RepoRootPackageJson). The launcher must be built from inside the jukebox repo so the version can be sourced from the root package.json." />
 
     <ReadLinesFromFile File="$(RepoRootPackageJson)">
       <Output TaskParameter="Lines" ItemName="PackageJsonLines" />
@@ -43,8 +43,7 @@
       <PackageJsonVersion>$([System.Text.RegularExpressions.Regex]::Match($(PackageJsonText), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</PackageJsonVersion>
     </PropertyGroup>
 
-    <Error Condition="'$(PackageJsonVersion)' == ''"
-           Text='Could not parse a &quot;version&quot; field from $(RepoRootPackageJson). Expected something like: &quot;version&quot;: &quot;0.5.1&quot;.' />
+    <Error Condition="'$(PackageJsonVersion)' == ''" Text="Could not parse a &quot;version&quot; field from $(RepoRootPackageJson). Expected something like: &quot;version&quot;: &quot;0.5.1&quot;." />
 
     <PropertyGroup>
       <PackageJsonVersionCore>$([System.Text.RegularExpressions.Regex]::Match($(PackageJsonVersion), '^\d+\.\d+\.\d+').Value)</PackageJsonVersionCore>

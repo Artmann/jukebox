@@ -36,6 +36,8 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
     private readonly object stateLock = new();
 
     private IManagedProcess? currentProcess;
+    private int activePort;
+    private int port;
     private string stateDetail = string.Empty;
     private ServerProcessState state = ServerProcessState.Stopped;
     private CancellationTokenSource? supervisionCancellation;
@@ -87,11 +89,32 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
         this.nowProvider = nowProvider;
         this.options = options;
         this.log = log ?? NullLauncherLog.Instance;
+        port = options.Port;
     }
 
     public event EventHandler<ServerProcessStateChangedEventArgs>? StateChanged;
 
     public string LogFilePath => Path.Combine(DataDirectory, "logs", "server.log");
+
+    // Read on every start, so a new port takes effect on the next restart.
+    public int Port
+    {
+        get
+        {
+            lock (stateLock)
+            {
+                return port;
+            }
+        }
+
+        set
+        {
+            lock (stateLock)
+            {
+                port = value;
+            }
+        }
+    }
 
     public ServerProcessState State
     {
@@ -157,7 +180,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
                     SetState(
                         ServerProcessState.Failed,
                         $"Server executable not found in {installation.InstallDirectory}. "
-                        + "Restart the launcher to repair the installation.");
+                        + "Choose Check for updates in the tray menu to reinstall it.");
                 }
 
                 return;
@@ -165,7 +188,11 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
 
             KillOrphanFromPreviousLaunch();
 
-            if (await probe.IsPortInUseAsync(options.Port, cancellationToken).ConfigureAwait(false))
+            // Pinned for this run, so a port changed in Settings while the
+            // server runs doesn't send health checks to the wrong place.
+            activePort = Port;
+
+            if (await probe.IsPortInUseAsync(activePort, cancellationToken).ConfigureAwait(false))
             {
                 SetState(ServerProcessState.Failed, PortInUseMessage());
 
@@ -321,7 +348,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             Environment = new Dictionary<string, string>
             {
                 [ExitOnStdinCloseVariable] = "1",
-                ["PORT"] = options.Port.ToString(CultureInfo.InvariantCulture),
+                ["PORT"] = activePort.ToString(CultureInfo.InvariantCulture),
             },
         };
     }
@@ -418,8 +445,8 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
     }
 
     private string PortInUseMessage() =>
-        $"Jukebox couldn't start because port {options.Port} is already in use by another program. "
-        + "Close that program, then choose Restart server from the tray menu.";
+        $"Jukebox couldn't start because port {activePort} is already in use by another program. "
+        + "Close that program or pick another port in Settings, then choose Restart server from the tray menu.";
 
     private void SetState(ServerProcessState newState, string detail)
     {
@@ -460,7 +487,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             if (outcome == StartupOutcome.Healthy)
             {
                 SetState(ServerProcessState.Running, "Server running");
-                log.Info($"Server is responding on port {options.Port}.");
+                log.Info($"Server is responding on port {activePort}.");
             }
 
             int exitCode;
@@ -517,7 +544,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
             {
                 await delay(RestartDelays[delayIndex], cancellationToken).ConfigureAwait(false);
 
-                if (await probe.IsPortInUseAsync(options.Port, cancellationToken).ConfigureAwait(false))
+                if (await probe.IsPortInUseAsync(activePort, cancellationToken).ConfigureAwait(false))
                 {
                     DeletePidFile();
                     log.Error(PortInUseMessage());
@@ -616,7 +643,7 @@ public sealed class ServerProcessManager : IServerProcessManager, IServerProcess
 
             try
             {
-                if (await probe.RespondsAsync(options.Port, cancellationToken).ConfigureAwait(false))
+                if (await probe.RespondsAsync(activePort, cancellationToken).ConfigureAwait(false))
                 {
                     return cancellationToken.IsCancellationRequested
                         ? StartupOutcome.Cancelled

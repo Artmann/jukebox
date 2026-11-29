@@ -197,7 +197,7 @@ public class ServerUpdaterTests
 
         Assert.Equal(ServerUpdateOutcome.Failed, result.Outcome);
         Assert.True(File.Exists(Path.Combine(installDirectory, "important.txt")));
-        Assert.Contains("Previous version kept", statusBus.Status);
+        Assert.Contains("The current version is still installed", statusBus.Status);
     }
 
     [Fact]
