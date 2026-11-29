@@ -56,13 +56,25 @@ public class SystemProcessFactoryTests
         var logPath = Path.Combine(workspace.Path, "server.log");
         var factory = new SystemProcessFactory();
 
-        // sort reads stdin until it closes, then exits on its own, just like
-        // the server does when JUKEBOX_EXIT_ON_STDIN_CLOSE is set.
-        var sortPath = OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.SystemDirectory, "sort.exe")
-            : "/usr/bin/sort";
+        // The child reads stdin until it closes, then exits on its own, just
+        // like the server does when JUKEBOX_EXIT_ON_STDIN_CLOSE is set. On
+        // macOS and Linux the launcher also sends SIGTERM, which the child
+        // ignores so that only the closed stdin can make it exit cleanly.
+        var startInfo = OperatingSystem.IsWindows()
+            ? new ServerProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sort.exe"), workspace.Path, logPath)
+            : new ServerProcessStartInfo("/bin/sh", workspace.Path, logPath)
+            {
+                Arguments = "-c \"trap '' TERM; echo ready; cat > /dev/null\"",
+            };
 
-        using var process = factory.Start(new ServerProcessStartInfo(sortPath, workspace.Path, logPath));
+        using var process = factory.Start(startInfo);
+
+        // Signalling before the trap is set would kill the shell outright.
+        if (!OperatingSystem.IsWindows())
+        {
+            await WaitForAsync(() => File.Exists(logPath)
+                && File.ReadAllText(logPath).Contains("ready"));
+        }
 
         Assert.True(process.RequestGracefulExit());
 

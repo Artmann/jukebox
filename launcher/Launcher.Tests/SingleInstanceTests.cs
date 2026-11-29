@@ -39,7 +39,7 @@ public class SingleInstanceTests
     [Fact]
     public async Task SignalFromSecondLaunchRaisesActivated()
     {
-        var pipeName = $"jukebox-launcher-test-{Guid.NewGuid():N}";
+        var pipeName = UniquePipeName();
         var activated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         using var channel = new InstanceActivationChannel(pipeName, NullLauncherLog.Instance);
@@ -64,8 +64,12 @@ public class SingleInstanceTests
     [Fact]
     public void SignalReturnsFalseWhenNobodyIsListening()
     {
-        var pipeName = $"jukebox-launcher-test-{Guid.NewGuid():N}";
+        var pipeName = UniquePipeName();
 
         Assert.False(InstanceActivationChannel.TrySignalRunningInstance(pipeName, TimeSpan.FromMilliseconds(200)));
     }
+
+    // macOS keeps sockets under a long per-user temp folder and caps socket
+    // paths at 104 characters, so test pipe names have to stay short.
+    private static string UniquePipeName() => $"jb-test-{Guid.NewGuid():N}"[..20];
 }
