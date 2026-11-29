@@ -1,11 +1,22 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useReducer,
+  useSyncExternalStore
+} from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import type Player from 'video.js/dist/types/player'
 
 import type { Episode, Show } from '../lib/media'
-
-const upNextThresholdSeconds = 45
+import type { PlaybackTimeline } from '../lib/playback-timeline'
+import {
+  initialUpNextState,
+  upNextPositionEvent,
+  upNextReducer,
+  upNextStatusFor
+} from '../lib/up-next'
 
 interface UpNextCountdownOptions {
   episodeId: number | undefined
@@ -13,80 +24,53 @@ interface UpNextCountdownOptions {
   isEpisode: boolean
   nextEpisode: Episode | null
   player: Player | null
+  timeline: PlaybackTimeline
 }
 
 interface UpNextCountdownResult {
   dismiss: () => void
   isCountingDown: boolean
-  upNextVisible: boolean
-}
-
-interface UpNextState {
-  countingDown: boolean
-  // The episode the overlay state belongs to. When the viewer moves to a
-  // different episode, state for the old one is simply ignored — no reset
-  // effect needed.
-  forEpisodeId: number | undefined
-  visible: boolean
-}
-
-const hiddenUpNextState: UpNextState = {
-  countingDown: false,
-  forEpisodeId: undefined,
-  visible: false
+  // The viewer paused, as opposed to the episode having played to the end
+  // (which also leaves the player paused).
+  isPaused: boolean
 }
 
 /**
- * Reveals the "Up next" overlay near the end of an episode and drives the
- * countdown state based on the time threshold or the `ended` event —
- * whichever fires first. When the show is out of episodes, `ended` navigates
- * back to the show page instead.
+ * Runs the "Up next" state machine for the episode on screen: counts down
+ * once the playhead reaches the final stretch or the episode ends, and stops
+ * when the viewer seeks back out of it. When the show is out of episodes,
+ * `ended` navigates back to the show page instead.
+ *
+ * Positions come from the timeline rather than the player, because a
+ * transcoded episode's player only knows the part of the file the running
+ * session has produced.
  */
 export function useUpNextCountdown({
   episodeId,
   episodeShow,
   isEpisode,
   nextEpisode,
-  player
+  player,
+  timeline
 }: UpNextCountdownOptions): UpNextCountdownResult {
   const navigate = useNavigate()
-  const [upNextState, setUpNextState] = useState<UpNextState>(hiddenUpNextState)
-  const dismissedEpisodeIdRef = useRef<number | undefined>(undefined)
-
-  const isCurrentEpisodeState = upNextState.forEpisodeId === episodeId
-
-  const revealCountdown = () => {
-    setUpNextState((previous) => {
-      if (
-        previous.forEpisodeId === episodeId &&
-        previous.visible &&
-        previous.countingDown
-      ) {
-        return previous
-      }
-
-      return { countingDown: true, forEpisodeId: episodeId, visible: true }
-    })
-  }
+  const [state, dispatch] = useReducer(upNextReducer, initialUpNextState)
 
   const handleTimeUpdate = useEffectEvent(() => {
-    if (!player || player.isDisposed()) {
+    if (episodeId === undefined || !nextEpisode) {
       return
     }
 
-    const currentTime = player.currentTime() ?? 0
-    const duration = player.duration() ?? 0
+    const type = upNextPositionEvent(
+      timeline.currentTime(),
+      timeline.duration()
+    )
 
-    if (duration <= 0) {
+    if (!type) {
       return
     }
 
-    const remaining = duration - currentTime
-    const isDismissed = dismissedEpisodeIdRef.current === episodeId
-
-    if (remaining <= upNextThresholdSeconds && !isDismissed && nextEpisode) {
-      revealCountdown()
-    }
+    dispatch({ type, episodeId })
   })
 
   const handleEnded = useEffectEvent(() => {
@@ -100,11 +84,11 @@ export function useUpNextCountdown({
       return
     }
 
-    if (dismissedEpisodeIdRef.current === episodeId) {
+    if (episodeId === undefined) {
       return
     }
 
-    revealCountdown()
+    dispatch({ type: 'ended', episodeId })
   })
 
   useEffect(() => {
@@ -128,14 +112,45 @@ export function useUpNextCountdown({
     }
   }, [player, isEpisode])
 
+  const subscribeToPause = useCallback(
+    (onStoreChange: () => void) => {
+      if (!player || player.isDisposed()) {
+        return () => {}
+      }
+
+      player.on(['ended', 'pause', 'play'], onStoreChange)
+
+      return () => {
+        if (player.isDisposed()) {
+          return
+        }
+
+        player.off(['ended', 'pause', 'play'], onStoreChange)
+      }
+    },
+    [player]
+  )
+
+  const isPaused = useSyncExternalStore(subscribeToPause, () => {
+    if (!player || player.isDisposed()) {
+      return false
+    }
+
+    return player.paused() && !player.ended()
+  })
+
   const dismiss = () => {
-    dismissedEpisodeIdRef.current = episodeId
-    setUpNextState(hiddenUpNextState)
+    if (episodeId === undefined) {
+      return
+    }
+
+    dispatch({ type: 'dismissed', episodeId })
   }
 
   return {
     dismiss,
-    isCountingDown: isCurrentEpisodeState && upNextState.countingDown,
-    upNextVisible: isCurrentEpisodeState && upNextState.visible
+    isCountingDown:
+      nextEpisode !== null && upNextStatusFor(state, episodeId) === 'counting',
+    isPaused
   }
 }

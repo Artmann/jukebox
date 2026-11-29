@@ -34,6 +34,7 @@ interface VideoControlsProps {
   movieId?: number
   episodeId?: number
   onFullscreen?: () => void
+  onMenuOpenChange?: (isOpen: boolean) => void
   onNextEpisode?: () => void
   onToggleEpisodes?: () => void
   showEpisodesButton?: boolean
@@ -50,6 +51,7 @@ export function VideoControls({
   movieId,
   episodeId,
   onFullscreen,
+  onMenuOpenChange,
   onNextEpisode,
   onToggleEpisodes,
   showEpisodesButton,
@@ -168,6 +170,7 @@ export function VideoControls({
           {hasSubtitles && (
             <SubtitleMenu
               activeSubtitleId={activeSubtitleId}
+              onOpenChange={onMenuOpenChange}
               onSelect={selectSubtitle}
               supportedSubtitles={supportedSubtitles}
               unsupportedSubtitles={unsupportedSubtitles}
@@ -208,6 +211,7 @@ export function VideoControls({
 
 interface SubtitleMenuProps {
   activeSubtitleId: string
+  onOpenChange?: (isOpen: boolean) => void
   onSelect: (id: string) => void
   supportedSubtitles: SubtitleTrack[]
   unsupportedSubtitles: SubtitleTrack[]
@@ -215,12 +219,13 @@ interface SubtitleMenuProps {
 
 function SubtitleMenu({
   activeSubtitleId,
+  onOpenChange,
   onSelect,
   supportedSubtitles,
   unsupportedSubtitles
 }: SubtitleMenuProps): ReactElement {
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
         <button
           aria-label="Subtitles"

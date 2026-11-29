@@ -1,4 +1,5 @@
 export interface CastContextLike {
+  endCurrentSession: (stopCasting: boolean) => void
   getCurrentSession: () => CastSessionLike | null
   requestSession: () => Promise<void>
 }
