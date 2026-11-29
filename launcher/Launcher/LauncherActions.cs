@@ -177,7 +177,20 @@ public sealed class LauncherActions : ILauncherActions
         });
     }
 
-    public void RestartToUpdate() => dependencies.SelfUpdater?.ApplyAndRestart();
+    // Quitting normally stops the server first. The update is applied once
+    // the launcher has exited, and the new version starts after that.
+    public void RestartToUpdate()
+    {
+        var selfUpdater = dependencies.SelfUpdater;
+
+        if (selfUpdater?.ReadyVersion is null)
+        {
+            return;
+        }
+
+        selfUpdater.RestartAfterExit();
+        Quit();
+    }
 
     void ILauncherActions.ShowStatus() => ShowStatus();
 

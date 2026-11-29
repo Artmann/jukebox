@@ -12,11 +12,13 @@ public interface ILauncherSelfUpdater
     // restart, or null when there is none.
     string? ReadyVersion { get; }
 
-    // Applies a downloaded update when the launcher quits normally.
+    // Hands a downloaded update to the installer, which applies it once this
+    // process has exited. Called after the server has stopped.
     void ApplyOnExit();
 
-    // Quits, installs the downloaded update and starts the new launcher.
-    void ApplyAndRestart();
-
     Task CheckAsync(bool downloadUpdates, CancellationToken cancellationToken);
+
+    // Starts the new launcher after the update is applied. The caller then
+    // quits normally, so the server is stopped before anything is replaced.
+    void RestartAfterExit();
 }

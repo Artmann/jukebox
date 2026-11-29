@@ -229,10 +229,6 @@ public class UpdateSchedulerTests
 
         public string? ReadyVersion => null;
 
-        public void ApplyAndRestart()
-        {
-        }
-
         public void ApplyOnExit()
         {
         }
@@ -242,6 +238,10 @@ public class UpdateSchedulerTests
             DownloadRequests.Add(downloadUpdates);
 
             return Task.CompletedTask;
+        }
+
+        public void RestartAfterExit()
+        {
         }
     }
 

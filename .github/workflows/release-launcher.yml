@@ -197,7 +197,7 @@ jobs:
             --mainExe "${{ matrix.binary_name }}" \
             --packTitle "Jukebox Launcher" \
             --packAuthors "Jukebox" \
-            --icon launcher/Launcher/Assets/tray-icon.ico \
+            --icon launcher/Launcher/Assets/app-icon.ico \
             --shortcuts StartMenuRoot \
             --channel "${{ matrix.velopack_channel }}" \
             --outputDir "$VELOPACK_OUTPUT_DIR"
@@ -220,9 +220,9 @@ jobs:
           iconset="$RUNNER_TEMP/JukeboxLauncher.iconset"
           mkdir -p "$iconset"
           for size in 16 32 128 256 512; do
-            sips -z "$size" "$size" launcher/Launcher/Assets/tray-icon.png --out "$iconset/icon_${size}x${size}.png" > /dev/null
+            sips -z "$size" "$size" launcher/Launcher/Assets/app-icon.png --out "$iconset/icon_${size}x${size}.png" > /dev/null
             double=$((size * 2))
-            sips -z "$double" "$double" launcher/Launcher/Assets/tray-icon.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+            sips -z "$double" "$double" launcher/Launcher/Assets/app-icon.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
           done
           iconutil -c icns "$iconset" -o "$RUNNER_TEMP/JukeboxLauncher.icns"
 
@@ -268,7 +268,7 @@ jobs:
             --mainExe "${{ matrix.binary_name }}" \
             --packTitle "Jukebox Launcher" \
             --packAuthors "Jukebox" \
-            --icon launcher/Launcher/Assets/tray-icon.png \
+            --icon launcher/Launcher/Assets/app-icon.png \
             --categories AudioVideo \
             --channel "${{ matrix.velopack_channel }}" \
             --outputDir "$VELOPACK_OUTPUT_DIR"

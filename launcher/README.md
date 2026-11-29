@@ -15,7 +15,18 @@ dotnet build   launcher/Launcher.sln -c Release
 dotnet run --project launcher/Launcher
 ```
 
-No main window appears — look for the tray / menu-bar icon. Right-click it for the About entry.
+No main window appears. Look for the tray or menu-bar icon instead. Its color shows the server's state, and its tooltip says what's going on.
+
+On Windows and Linux, a left click opens Jukebox in the browser. If the server isn't running yet, the status window opens instead, so you can see why. Right-click for the menu, which has these items:
+
+- the server's status, and "Restart to update to X.Y.Z" once a launcher update is downloaded
+- Open Jukebox, and Copy address for other devices, which copies the LAN address
+- Restart server, Check for updates and Open logs folder
+- Start at login, Status and settings, and Quit Jukebox
+
+The status window shows the local and LAN addresses with a QR code for phones, along with the installed and latest versions and the result of the last update check. Its Settings tab has the start at login, automatic updates and port settings. Launching Jukebox a second time also opens this window.
+
+The first time the server starts, the launcher opens Jukebox in the browser. After that it only shows a notification when something needs attention, such as a crash or a finished update.
 
 ## Test
 
@@ -44,7 +55,7 @@ The version is injected at build time from the repo root `package.json`. There i
 
 ## Autostart
 
-The launcher registers itself to start on login the first time it runs (idempotent):
+The launcher starts at login by default. Turn it off with the Start at login item in the tray menu or on the Settings tab. The entry is rewritten on every launch, so it still works after the launcher moves to a new folder. The Windows uninstaller removes it. On macOS and Linux, turn it off before deleting the app. The entry lives here:
 
 - **Windows** — `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 - **macOS** — `~/Library/LaunchAgents/com.jukebox.launcher.plist`
@@ -59,6 +70,25 @@ Only one launcher runs per user. A second launch, for example a manual one while
 The server is started with `PORT=1990` and `JUKEBOX_EXIT_ON_STDIN_CLOSE=1`. It reports as running only once it answers HTTP on that port. If it doesn't answer within 2 minutes it is killed and marked as failed. Crashes restart it with backoff, and five crashes within two minutes stop it. The tray's Restart server item recovers from any failed state.
 
 To stop the server, the launcher closes its stdin, which the server treats as a shutdown request, and also sends SIGTERM on macOS and Linux. After 5 seconds it kills the server. On Windows the server runs inside a job object, so it dies with the launcher even if the launcher crashes.
+
+## Settings
+
+Settings live in `launcher-settings.json` in the data directory:
+
+- `StartAtLogin`, true by default
+- `AutomaticUpdates`, true by default, which lets the launcher install server updates and download launcher updates on its own
+- `Port`, 1990 by default. Changing it restarts the server.
+- `HasOpenedBrowser`, which records that the first-run browser tab was opened
+
+If the file is missing or broken, the launcher uses the defaults and logs why.
+
+## Updates
+
+The launcher checks GitHub for a new server every 6 hours, and when you choose Check for updates. A server archive is only installed if its hash matches the release's `SHA256SUMS`. Automatic updates wait until nothing has been streamed for 10 minutes, so a movie isn't cut off. The launcher asks the server's `GET /api/launcher/activity` endpoint for this, and the endpoint only answers requests from the same machine. A manual check installs right away.
+
+The previous server is kept. If the new one fails to start within 5 minutes of updating, the launcher rolls back to it and records the bad version in `update-state.json`, so it isn't installed again.
+
+The launcher updates itself with Velopack, on the same schedule. A new version is downloaded in the background when automatic updates are on. When they're off, only Check for updates downloads it. A downloaded update installs the next time the launcher quits. Restart to update quits right away. The launcher first stops the server, then installs the update and starts the new version. Only launchers installed from a Velopack installer can update themselves. A copy run from a zip or from source logs that and keeps working.
 
 ## Dependency injection
 
@@ -81,7 +111,7 @@ Velopack's `GithubSource`, pointed at this repository, reads `releases.<channel>
 
 On Windows, `Setup.exe` installs per user into `%LocalAppData%\JukeboxLauncher` without asking for admin rights, and adds a Start menu shortcut.
 
-On macOS, the app is `JukeboxLauncher.app` with bundle id `com.jukebox.launcher`. Its `Info.plist` lives in `launcher/Launcher/Info.plist` and sets `LSUIElement`, so the launcher has no Dock icon. vpk copies that file verbatim, so the workflow stamps the version into a copy of it, and any new key has to be added there. The workflow builds the `.icns` icon from `Assets/tray-icon.png`.
+On macOS, the app is `JukeboxLauncher.app` with bundle id `com.jukebox.launcher`. Its `Info.plist` lives in `launcher/Launcher/Info.plist` and sets `LSUIElement`, so the launcher has no Dock icon. vpk copies that file verbatim, so the workflow stamps the version into a copy of it, and any new key has to be added there. The workflow builds the `.icns` icon from `Assets/app-icon.png`.
 
 On Linux, the launcher ships as an AppImage.
 
