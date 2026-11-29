@@ -1,10 +1,8 @@
 import { Cast } from 'lucide-react'
-import { toast } from 'sonner'
 import type Player from 'video.js/dist/types/player'
 
 import { useChromecastConnection } from '../hooks/useChromecastConnection'
 import { useSaveProgress } from '../hooks/useSaveProgress'
-import { castWindow } from '../lib/chromecast'
 import type { PlaybackTimeline } from '../lib/playback-timeline'
 
 interface CastButtonProps {
@@ -58,85 +56,56 @@ export function CastButton({
 }: CastButtonProps) {
   const { mutate: saveProgress } = useSaveProgress()
 
-  const { chromecastAvailable, isCasting } = useChromecastConnection({
-    onRemoteDisconnected: (remoteCurrentTime) => {
-      if (!player) {
-        return
+  const { chromecastAvailable, phase, startCasting, stopCasting } =
+    useChromecastConnection({
+      onRemoteDisconnected: (remoteCurrentTime) => {
+        if (!player) {
+          return
+        }
+
+        // Resume locally from the remote position. The cast device plays the
+        // whole file, so its position is an absolute one — going through the
+        // timeline is what restarts a transcode when it lands past the head.
+        timeline.seek(remoteCurrentTime)
+        void player.play()
+      },
+      onRemoteTimeChanged: (currentTime, duration) => {
+        const progressUrl = episodeId
+          ? `/api/progress/episode/${episodeId}`
+          : movieId
+            ? `/api/progress/${movieId}`
+            : null
+
+        if (!progressUrl) {
+          return
+        }
+
+        // Best-effort progress save; failures stay in the mutation state.
+        saveProgress({ currentTime, duration, progressUrl })
       }
-
-      // Resume locally from the remote position. The cast device plays the
-      // whole file, so its position is an absolute one — going through the
-      // timeline is what restarts a transcode when it lands past the head.
-      timeline.seek(remoteCurrentTime)
-      void player.play()
-    },
-    onRemoteTimeChanged: (currentTime, duration) => {
-      const progressUrl = episodeId
-        ? `/api/progress/episode/${episodeId}`
-        : movieId
-          ? `/api/progress/${movieId}`
-          : null
-
-      if (!progressUrl) {
-        return
-      }
-
-      // Best-effort progress save; failures stay in the mutation state.
-      saveProgress({ currentTime, duration, progressUrl })
-    }
-  })
+    })
 
   const handleChromecast = async () => {
-    const wnd = castWindow()
-    const framework = wnd.cast?.framework
-    const chrome = wnd.chrome
+    // Casting always sends the whole file, so it starts from the viewer's
+    // absolute position, not the current transcode session's.
+    const isCasting = await startCasting(() => ({
+      currentTime: timeline.currentTime(),
+      streamUrl: absoluteUrl(streamUrl),
+      title
+    }))
 
-    if (!framework || !chrome?.cast) {
-      toast.error(
-        "Cast isn't available. Make sure you're using Chrome with a Chromecast on the same network."
-      )
-
-      return
-    }
-
-    try {
-      const context = framework.CastContext.getInstance()
-
-      await context.requestSession()
-
-      const session = context.getCurrentSession()
-
-      if (!session) {
-        return
-      }
-
-      // Casting always sends the whole file, so it starts from the viewer's
-      // absolute position, not the current transcode session's.
-      const currentTime = timeline.currentTime()
-      const absoluteStream = absoluteUrl(streamUrl)
-      const mediaInfo = new chrome.cast.media.MediaInfo(
-        absoluteStream,
-        'video/mp4'
-      ) as { metadata?: { title: string } }
-
-      mediaInfo.metadata = { title }
-
-      const request = new chrome.cast.media.LoadRequest(mediaInfo)
-
-      request.currentTime = currentTime
-
-      await session.loadMedia(request)
-
+    if (isCasting) {
       player?.pause()
-    } catch (error) {
-      console.warn('Cast session failed:', error)
-      toast.error(
-        "Chromecast couldn't reach Jukebox. Make sure your device is on the same network."
-      )
     }
   }
 
   const handleClick = () => {
+    if (phase === 'casting') {
+      stopCasting()
+
+      return
+    }
+
     if (chromecastAvailable) {
       // When both are available, prefer the Chromecast picker; Safari will
       // still show its own AirPlay glyph natively inside the <video> element.
@@ -154,15 +123,24 @@ export function CastButton({
     return null
   }
 
+  const label =
+    phase === 'casting'
+      ? 'Stop casting'
+      : phase === 'connecting'
+        ? 'Connecting to Chromecast'
+        : 'Cast'
+
   return (
     <button
-      aria-label={isCasting ? 'Stop casting' : 'Cast'}
-      className="p-2 flex justify-center items-center cursor-pointer"
+      aria-busy={phase === 'connecting'}
+      aria-label={label}
+      className="p-2 flex justify-center items-center cursor-pointer disabled:cursor-wait"
+      disabled={phase === 'connecting'}
       onClick={handleClick}
       type="button"
     >
       <Cast
-        className={`size-7 hover:scale-125 ${isCasting ? 'text-blue-400' : 'text-white'}`}
+        className={`size-7 hover:scale-125 ${phase === 'casting' ? 'text-blue-400' : 'text-white'} ${phase === 'connecting' ? 'animate-pulse' : ''}`}
       />
     </button>
   )

@@ -35,9 +35,6 @@ export interface PlaybackTimelineState {
 // away a perfectly good session.
 export const seekRestartToleranceSeconds = 2
 
-export const seekRestartFailedMessage =
-  "Couldn't jump to that position. The video is still being prepared — try again in a moment."
-
 export type SeekAction =
   // Seconds relative to the current session — hand straight to the player.
   | { type: 'native'; seconds: number }

@@ -1,18 +1,25 @@
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  useSyncExternalStore
-} from 'react'
+import { useEffect, useEffectEvent, useReducer, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
+import {
+  castCancelledErrorCode,
+  castReducer,
+  type CastPhase
+} from '../lib/cast-session'
 import {
   castWindow,
   readInitialCastingState,
   type RemotePlayerControllerLike,
   type RemotePlayerLike
 } from '../lib/chromecast'
+
+interface CastMedia {
+  // Where to start, in seconds into the whole file.
+  currentTime: number
+  // An absolute URL, since the receiver fetches it itself.
+  streamUrl: string
+  title: string
+}
 
 interface ChromecastConnectionOptions {
   onRemoteDisconnected: (remoteCurrentTime: number) => void
@@ -21,14 +28,21 @@ interface ChromecastConnectionOptions {
 
 interface ChromecastConnectionResult {
   chromecastAvailable: boolean
-  isCasting: boolean
+  phase: CastPhase
+  /**
+   * Opens the device picker and loads the media, read once a device is
+   * chosen so it starts where playback is by then. Resolves true once casting.
+   */
+  startCasting: (readMedia: () => CastMedia) => Promise<boolean>
+  stopCasting: () => void
 }
 
 /**
  * Waits for the Chromecast SDK, wires up the remote player listeners, and
- * tracks whether casting is available and active. `onRemoteDisconnected`
- * fires when a cast session ends with the remote position to resume from;
- * `onRemoteTimeChanged` reports the remote position while casting.
+ * runs the cast button's state machine (see cast-session.ts).
+ * `onRemoteDisconnected` fires when a cast session ends with the remote
+ * position to resume from; `onRemoteTimeChanged` reports the remote position
+ * while casting.
  */
 export function useChromecastConnection({
   onRemoteDisconnected,
@@ -41,46 +55,16 @@ export function useChromecastConnection({
 
     return Boolean(wnd.cast?.framework && wnd.chrome?.cast)
   })
-  const castingListenersRef = useRef<Set<() => void> | null>(null)
+  const [phase, dispatch] = useReducer(
+    castReducer,
+    null,
+    (): CastPhase => (readInitialCastingState() ? 'casting' : 'idle')
+  )
   const controllerRef = useRef<RemotePlayerControllerLike | null>(null)
   const remoteRef = useRef<RemotePlayerLike | null>(null)
 
-  const getCastingListeners = () => {
-    return (castingListenersRef.current ??= new Set())
-  }
-
-  const subscribeToCasting = useCallback((onStoreChange: () => void) => {
-    getCastingListeners().add(onStoreChange)
-
-    return () => {
-      getCastingListeners().delete(onStoreChange)
-    }
-  }, [])
-
-  const getCastingSnapshot = useCallback(() => {
-    return remoteRef.current?.isConnected ?? readInitialCastingState()
-  }, [])
-
-  const isCasting = useSyncExternalStore(
-    subscribeToCasting,
-    getCastingSnapshot,
-    () => false
-  )
-
-  const notifyCastingChange = () => {
-    const listeners = castingListenersRef.current
-
-    if (listeners === null) {
-      return
-    }
-
-    for (const listener of listeners) {
-      listener()
-    }
-  }
-
   const handleConnectedChange = useEffectEvent((remote: RemotePlayerLike) => {
-    notifyCastingChange()
+    dispatch({ type: 'receiver-changed', isConnected: remote.isConnected })
 
     if (!remote.isConnected && remote.currentTime > 0) {
       onRemoteDisconnected(remote.currentTime)
@@ -183,5 +167,94 @@ export function useChromecastConnection({
     }
   }, [])
 
-  return { chromecastAvailable, isCasting }
+  const startCasting = async (readMedia: () => CastMedia): Promise<boolean> => {
+    if (phase !== 'idle') {
+      return false
+    }
+
+    const wnd = castWindow()
+    const framework = wnd.cast?.framework
+    const chrome = wnd.chrome
+
+    if (!framework || !chrome?.cast) {
+      toast.error(
+        "Cast isn't available. Make sure you're using Chrome with a Chromecast on the same network."
+      )
+
+      return false
+    }
+
+    dispatch({ type: 'connect-requested' })
+
+    const context = framework.CastContext.getInstance()
+
+    try {
+      await context.requestSession()
+    } catch (error) {
+      dispatch({ type: 'connect-failed' })
+
+      // Closing the picker is a choice, not a failure.
+      if (error !== castCancelledErrorCode) {
+        console.warn('Cast session failed:', error)
+        toast.error(
+          "Chromecast couldn't reach Jukebox. Make sure your device is on the same network."
+        )
+      }
+
+      return false
+    }
+
+    const session = context.getCurrentSession()
+
+    if (!session) {
+      dispatch({ type: 'connect-failed' })
+
+      return false
+    }
+
+    const media = readMedia()
+    const mediaInfo = new chrome.cast.media.MediaInfo(
+      media.streamUrl,
+      'video/mp4'
+    ) as { metadata?: { title: string } }
+
+    mediaInfo.metadata = { title: media.title }
+
+    const request = new chrome.cast.media.LoadRequest(mediaInfo)
+
+    request.currentTime = media.currentTime
+
+    try {
+      await session.loadMedia(request)
+    } catch (error) {
+      console.warn('Cast media load failed:', error)
+      dispatch({ type: 'connect-failed' })
+      // Leave nothing half-connected: a session without the video on it
+      // would show as casting while the TV shows nothing.
+      context.endCurrentSession(true)
+      toast.error(
+        "The Chromecast couldn't play this video. Try casting again, or keep watching here."
+      )
+
+      return false
+    }
+
+    dispatch({ type: 'media-loaded' })
+
+    return true
+  }
+
+  const stopCasting = () => {
+    const framework = castWindow().cast?.framework
+
+    if (phase !== 'casting' || !framework) {
+      return
+    }
+
+    // The receiver's disconnect event moves the machine back to idle and
+    // resumes playback here.
+    framework.CastContext.getInstance().endCurrentSession(true)
+  }
+
+  return { chromecastAvailable, phase, startCasting, stopCasting }
 }

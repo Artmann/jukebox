@@ -1,10 +1,8 @@
 import { useEffect, useEffectEvent, useRef, type RefObject } from 'react'
-import { toast } from 'sonner'
 import videojs from 'video.js'
 import type Player from 'video.js/dist/types/player'
 
 import { Logger } from '../lib/logger'
-import { seekRestartFailedMessage } from '../lib/playback-timeline'
 import {
   resolveSource,
   sourceForStart,
@@ -12,6 +10,10 @@ import {
 } from '../lib/resolve-source'
 
 interface VideoJsPlayerOptions {
+  // Bumped by the playback session when the same source at the same position
+  // has to be handed to the player again, which is how a failed start is
+  // retried.
+  attempt: number
   onReady?: (player: Player) => void
   onSourceResolved?: (source: ResolvedSource) => void
   poster?: string
@@ -26,11 +28,6 @@ interface VideoJsPlayerResult {
 
 const logger = new Logger('video-player')
 
-// How long a seek is given to produce playback before the viewer is told it
-// didn't take. A restart has to spin up a fresh conversion and write its first
-// segments, so it is much slower than a native seek.
-const restartTimeoutMs = 20000
-
 let playerInstanceCounter = 0
 
 /**
@@ -40,6 +37,7 @@ let playerInstanceCounter = 0
  * Render the player into the returned `videoRef` container.
  */
 export function useVideoJsPlayer({
+  attempt,
   onReady,
   onSourceResolved,
   poster,
@@ -154,7 +152,9 @@ export function useVideoJsPlayer({
   // session starts at changes. A changed `startSeconds` with an unchanged
   // `src` is a seek out of reach of the running transcode: the conversion
   // restarts at that position, and the player's own timeline starts over at 0
-  // there (see PlaybackTimeline).
+  // there (see PlaybackTimeline). A changed `attempt` with nothing else changed
+  // is a retry of a session that failed to start. Whether a session starts
+  // playing at all is the playback session's concern, not this effect's.
   useEffect(() => {
     const maybePlayer = playerRef.current
 
@@ -162,55 +162,12 @@ export function useVideoJsPlayer({
       return
     }
 
-    // Narrowing doesn't flow into the hoisted handler functions below, so
-    // they close over this already-narrowed binding instead.
+    // Narrowing doesn't flow into the promise callback below, so it closes
+    // over this already-narrowed binding instead.
     const player = maybePlayer
     const isRestart = appliedSrcRef.current === src
 
     let cancelled = false
-    let restartTimer: ReturnType<typeof setTimeout> | null = null
-
-    const stopRestartWatch = () => {
-      if (restartTimer !== null) {
-        clearTimeout(restartTimer)
-
-        restartTimer = null
-      }
-
-      if (!player.isDisposed()) {
-        player.off('error', onFailed)
-        player.off('playing', onPlaying)
-      }
-    }
-
-    function onPlaying() {
-      stopRestartWatch()
-    }
-
-    function onFailed() {
-      stopRestartWatch()
-
-      if (player.isDisposed()) {
-        return
-      }
-
-      player.pause()
-
-      toast.error(seekRestartFailedMessage)
-    }
-
-    // A restart spins up a whole new conversion, so it can fail in ways a
-    // native seek can't. The watchdog starts with the request itself and the
-    // effect cleanup owns it, so it can never outlive this seek - the viewer
-    // gets something actionable instead of a black frame, and clicking the
-    // trackbar again retries.
-    if (isRestart) {
-      restartTimer = setTimeout(() => {
-        logger.error('restart at', startSeconds, 'never started playing')
-
-        onFailed()
-      }, restartTimeoutMs)
-    }
 
     const resolve = () => {
       const cached = resolvedRef.current
@@ -261,21 +218,12 @@ export function useVideoJsPlayer({
           void player.play()
         })
       }
-
-      if (!isRestart) {
-        return
-      }
-
-      player.one('playing', onPlaying)
-      player.one('error', onFailed)
     })
 
     return () => {
       cancelled = true
-
-      stopRestartWatch()
     }
-  }, [src, startSeconds])
+  }, [attempt, src, startSeconds])
 
   useEffect(() => {
     const player = playerRef.current

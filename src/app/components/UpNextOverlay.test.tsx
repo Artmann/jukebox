@@ -39,18 +39,36 @@ const nextEpisode: Episode = {
 }
 
 // jsdom doesn't implement the Web Animations API, so we stub `animate` with a
-// fake that records `cancel()` calls. The visual fill is a browser concern;
+// fake that tracks its play state. The visual fill is a browser concern;
 // these tests verify the auto-advance and click semantics, which run on
 // setTimeout — fully covered by fake timers.
 interface FakeAnimation {
   cancel: () => void
+  pause: () => void
+  play: () => void
+  playState: string
 }
 
 function stubAnimate(): void {
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
     writable: true,
-    value: (): FakeAnimation => ({ cancel: () => {} })
+    value: (): FakeAnimation => {
+      const animation: FakeAnimation = {
+        cancel: () => {
+          animation.playState = 'idle'
+        },
+        pause: () => {
+          animation.playState = 'paused'
+        },
+        play: () => {
+          animation.playState = 'running'
+        },
+        playState: 'running'
+      }
+
+      return animation
+    }
   })
 }
 
@@ -70,7 +88,6 @@ describe('UpNextOverlay', () => {
     render(
       <UpNextOverlay
         countdownSeconds={9}
-        isCountingDown
         nextEpisode={nextEpisode}
         onCancel={() => {}}
         onPlayNow={onPlayNow}
@@ -91,17 +108,27 @@ describe('UpNextOverlay', () => {
     expect(onPlayNow).toHaveBeenCalledTimes(1)
   })
 
-  it('does not auto-advance while in peek mode (isCountingDown=false)', () => {
+  it('holds the countdown while paused and picks up where it left off', () => {
     const onPlayNow = vi.fn()
 
-    render(
+    const props = {
+      countdownSeconds: 9,
+      nextEpisode,
+      onCancel: () => {},
+      onPlayNow,
+      show
+    }
+
+    const { rerender } = render(<UpNextOverlay {...props} />)
+
+    act(() => {
+      vi.advanceTimersByTime(4000)
+    })
+
+    rerender(
       <UpNextOverlay
-        countdownSeconds={9}
-        isCountingDown={false}
-        nextEpisode={nextEpisode}
-        onCancel={() => {}}
-        onPlayNow={onPlayNow}
-        show={show}
+        {...props}
+        isPaused
       />
     )
 
@@ -109,7 +136,39 @@ describe('UpNextOverlay', () => {
       vi.advanceTimersByTime(60_000)
     })
 
-    expect(onPlayNow).not.toHaveBeenCalled()
+    const calledWhilePaused = onPlayNow.mock.calls.length
+
+    rerender(<UpNextOverlay {...props} />)
+
+    act(() => {
+      vi.advanceTimersByTime(5999)
+    })
+
+    const calledBeforeTheRest = onPlayNow.mock.calls.length
+
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+
+    expect([
+      calledWhilePaused,
+      calledBeforeTheRest,
+      onPlayNow.mock.calls.length
+    ]).toEqual([0, 0, 1])
+  })
+
+  it('says the countdown is paused', () => {
+    render(
+      <UpNextOverlay
+        isPaused
+        nextEpisode={nextEpisode}
+        onCancel={() => {}}
+        onPlayNow={() => {}}
+        show={show}
+      />
+    )
+
+    expect(screen.getByText('Up next · Paused')).toBeInTheDocument()
   })
 
   it('clicking the Next episode button fires onPlayNow exactly once', () => {
@@ -118,7 +177,6 @@ describe('UpNextOverlay', () => {
     render(
       <UpNextOverlay
         countdownSeconds={9}
-        isCountingDown
         nextEpisode={nextEpisode}
         onCancel={() => {}}
         onPlayNow={onPlayNow}
@@ -141,10 +199,9 @@ describe('UpNextOverlay', () => {
     const onPlayNow = vi.fn()
     const onCancel = vi.fn()
 
-    const { rerender } = render(
+    const { unmount } = render(
       <UpNextOverlay
         countdownSeconds={9}
-        isCountingDown
         nextEpisode={nextEpisode}
         onCancel={onCancel}
         onPlayNow={onPlayNow}
@@ -156,17 +213,8 @@ describe('UpNextOverlay', () => {
 
     expect(onCancel).toHaveBeenCalledTimes(1)
 
-    // The parent reacts to onCancel by flipping isCountingDown off.
-    rerender(
-      <UpNextOverlay
-        countdownSeconds={9}
-        isCountingDown={false}
-        nextEpisode={nextEpisode}
-        onCancel={onCancel}
-        onPlayNow={onPlayNow}
-        show={show}
-      />
-    )
+    // The parent reacts to onCancel by unmounting the overlay.
+    unmount()
 
     act(() => {
       vi.advanceTimersByTime(15_000)
@@ -181,7 +229,6 @@ describe('UpNextOverlay', () => {
     const { rerender } = render(
       <UpNextOverlay
         countdownSeconds={9}
-        isCountingDown
         nextEpisode={nextEpisode}
         onCancel={() => {}}
         onPlayNow={onPlayNow}
@@ -198,7 +245,6 @@ describe('UpNextOverlay', () => {
     rerender(
       <UpNextOverlay
         countdownSeconds={9}
-        isCountingDown
         nextEpisode={nextEpisode}
         onCancel={() => {}}
         onPlayNow={() => {

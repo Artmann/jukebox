@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import {
   Link,
   useLocation,
@@ -16,16 +16,15 @@ import type { ResolvedSource } from '../lib/resolve-source'
 import { VolumeIndicator } from '../components/VolumeIndicator'
 import { useControlsAutoHide } from '../hooks/useControlsAutoHide'
 import { useIsPlaying } from '../hooks/useIsPlaying'
+import { usePlaybackSession } from '../hooks/usePlaybackSession'
 import { usePlaybackTimeline } from '../hooks/usePlaybackTimeline'
 import { usePlayerHotkeys } from '../hooks/usePlayerHotkeys'
 import { useRestoreProgress } from '../hooks/useRestoreProgress'
 import { useSaveProgress } from '../hooks/useSaveProgress'
-import { useSourceSwapFade } from '../hooks/useSourceSwapFade'
 import { useUpNextCountdown } from '../hooks/useUpNextCountdown'
 import { useVolumeIndicator } from '../hooks/useVolumeIndicator'
 import { useWatchData } from '../hooks/useWatchData'
 import type { Episode } from '../lib/media'
-import { fetchSeekStart } from '../lib/seek-start'
 import type Player from 'video.js/dist/types/player'
 
 interface SeasonSelection {
@@ -85,12 +84,6 @@ export function WatchPage() {
     mediaKey: string
     source: ResolvedSource
   } | null>(null)
-  // Where the current playback session starts in the file. Non-zero only after
-  // a seek past a running transcode, which restarts the conversion there.
-  const [startSeconds, setStartSeconds] = useState(0)
-  const [startSecondsMediaKey, setStartSecondsMediaKey] = useState<
-    string | null
-  >(null)
 
   const {
     episode,
@@ -107,8 +100,13 @@ export function WatchPage() {
   } = useWatchData(id, isEpisode)
 
   const isPlaying = useIsPlaying(player)
-  const { controlsVisible, showControls } = useControlsAutoHide(isPlaying)
-  const { beginSwap, isSwapping } = useSourceSwapFade(player)
+  const {
+    controlsVisible,
+    onMenuOpenChange,
+    onPointerLeavePlayer,
+    onPointerOverControlsChange,
+    showControls
+  } = useControlsAutoHide(isPlaying)
   const volumeIndicator = useVolumeIndicator(player)
   const { mutate: saveProgress } = useSaveProgress()
 
@@ -120,47 +118,15 @@ export function WatchPage() {
       ? `movie-${movie.id}`
       : null
 
-  // Reset the offset during render rather than in an effect, so the player is
-  // never handed a new episode together with the previous one's seek position.
-  if (startSecondsMediaKey !== mediaKey) {
-    setStartSecondsMediaKey(mediaKey)
-    setStartSeconds(0)
-  }
-
   const isSourceReady =
     mediaKey !== null && resolvedSource?.mediaKey === mediaKey
 
-  const restartFileId = resolvedSource?.source.fileId ?? null
-  const restartRequestRef = useRef(0)
-
-  const handleRestart = useCallback(
-    (seconds: number) => {
-      // Fade to black while the new conversion spins up, so the jump reads
-      // as a seek instead of a reload.
-      beginSwap()
-
-      const requestId = ++restartRequestRef.current
-
-      void (async () => {
-        // Stream-copied video can only begin at a keyframe, so ask the
-        // server where this seek actually starts and use that as the
-        // session offset — otherwise absolute time would drift by up to one
-        // GOP after every seek. fetchSeekStart falls back to the raw target
-        // if the lookup fails.
-        const startSeconds = restartFileId
-          ? await fetchSeekStart(restartFileId, seconds)
-          : seconds
-
-        // A newer seek superseded this one while the lookup was in flight.
-        if (restartRequestRef.current !== requestId) {
-          return
-        }
-
-        setStartSeconds(startSeconds)
-      })()
-    },
-    [beginSwap, restartFileId]
-  )
+  const { attempt, beginSwitch, isCovered, restartAt, startSeconds } =
+    usePlaybackSession({
+      fileId: resolvedSource?.source.fileId ?? null,
+      mediaKey,
+      player
+    })
 
   const handleSourceResolved = useCallback(
     (source: ResolvedSource) => {
@@ -178,7 +144,7 @@ export function WatchPage() {
     isTranscoded: isSourceReady
       ? (resolvedSource?.source.isTranscoded ?? false)
       : false,
-    onRestart: handleRestart,
+    onRestart: restartAt,
     player,
     startSeconds
   })
@@ -193,13 +159,14 @@ export function WatchPage() {
   const {
     dismiss: dismissUpNext,
     isCountingDown,
-    upNextVisible
+    isPaused: isUpNextPaused
   } = useUpNextCountdown({
     episodeId: episode?.id,
     episodeShow,
     isEpisode,
     nextEpisode,
-    player
+    player,
+    timeline
   })
 
   const handleFullscreen = useCallback(() => {
@@ -220,9 +187,9 @@ export function WatchPage() {
       return
     }
 
-    beginSwap()
+    beginSwitch()
     void navigate(`/watch/episode/${nextEpisode.id}`)
-  }, [beginSwap, nextEpisode, navigate])
+  }, [nextEpisode, navigate, beginSwitch])
 
   const handleSelectEpisode = useCallback(
     (selectedEpisode: Episode) => {
@@ -238,10 +205,10 @@ export function WatchPage() {
         })
       }
 
-      beginSwap()
+      beginSwitch()
       void navigate(`/watch/episode/${selectedEpisode.id}`)
     },
-    [beginSwap, player, episode, navigate, saveProgress, timeline]
+    [episode, navigate, player, saveProgress, beginSwitch, timeline]
   )
 
   const selectedSeason =
@@ -286,9 +253,11 @@ export function WatchPage() {
       ref={setWrapperElement}
       className={`bg-black w-full h-screen relative ${controlsVisible ? '' : 'cursor-none'}`}
       onMouseMove={showControls}
+      onPointerLeave={onPointerLeavePlayer}
     >
       <div className="absolute inset-0">
         <VideoPlayer
+          attempt={attempt}
           onReady={setPlayer}
           onSourceResolved={handleSourceResolved}
           src={streamUrl}
@@ -299,7 +268,7 @@ export function WatchPage() {
 
       <div
         aria-hidden="true"
-        className={`absolute inset-0 z-40 bg-black pointer-events-none transition-opacity duration-300 ${isSwapping ? 'opacity-100' : 'opacity-0'}`}
+        className={`absolute inset-0 z-40 bg-black pointer-events-none transition-opacity duration-300 ${isCovered ? 'opacity-100' : 'opacity-0'}`}
       />
 
       <VolumeIndicator
@@ -308,7 +277,7 @@ export function WatchPage() {
         volume={volumeIndicator?.volume ?? 0}
       />
 
-      {isEpisode && upNextVisible && nextEpisode && (
+      {isEpisode && isCountingDown && nextEpisode && (
         <video
           aria-hidden="true"
           className="hidden"
@@ -319,9 +288,9 @@ export function WatchPage() {
         />
       )}
 
-      {isEpisode && upNextVisible && nextEpisode && nextEpisodeShow && (
+      {isEpisode && isCountingDown && nextEpisode && nextEpisodeShow && (
         <UpNextOverlay
-          isCountingDown={isCountingDown}
+          isPaused={isUpNextPaused}
           nextEpisode={nextEpisode}
           onCancel={dismissUpNext}
           onPlayNow={goToNextEpisode}
@@ -355,6 +324,8 @@ export function WatchPage() {
 
       <div
         className={`absolute bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-black/80 to-transparent pt-16 transition-opacity duration-300 ${controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+        onPointerEnter={() => onPointerOverControlsChange(true)}
+        onPointerLeave={() => onPointerOverControlsChange(false)}
       >
         <VideoControls
           title={title}
@@ -366,6 +337,7 @@ export function WatchPage() {
           subtitles={subtitles}
           timeline={timeline}
           onFullscreen={handleFullscreen}
+          onMenuOpenChange={onMenuOpenChange}
           onNextEpisode={isEpisode && nextEpisode ? goToNextEpisode : undefined}
           onToggleEpisodes={() => setEpisodeOverlayOpen((open) => !open)}
         />

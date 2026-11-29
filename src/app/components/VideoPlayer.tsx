@@ -8,6 +8,7 @@ import type { SubtitleTrack } from '../lib/media'
 import type { ResolvedSource } from '../lib/resolve-source'
 
 interface VideoPlayerProps {
+  attempt?: number
   onReady?: (player: Player) => void
   onSourceResolved?: (source: ResolvedSource) => void
   poster?: string
@@ -27,6 +28,7 @@ function handleVideoPlayerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
 }
 
 export function VideoPlayer({
+  attempt = 0,
   onReady,
   onSourceResolved,
   poster,
@@ -35,6 +37,7 @@ export function VideoPlayer({
   subtitles
 }: VideoPlayerProps) {
   const { playerRef, videoRef } = useVideoJsPlayer({
+    attempt,
     onReady,
     onSourceResolved,
     poster,

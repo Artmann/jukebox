@@ -6,32 +6,30 @@ import type { Episode, Show } from '../lib/media'
 import { PosterImage } from './PosterImage'
 
 interface UpNextOverlayProps {
-  nextEpisode: Episode
-  show: Show
-  onPlayNow: () => void
-  onCancel: () => void
+  // The overlay counts down for as long as it is mounted. The parent unmounts
+  // it to cancel.
   countdownSeconds?: number
-  /**
-   * When true the overlay is rendering its final countdown. While false it's
-   * in "peek" mode (visible but not counting) so the viewer has context for
-   * the final 90 seconds before the automatic countdown starts.
-   */
-  isCountingDown: boolean
+  // Holds the countdown while the viewer has the episode paused.
+  isPaused?: boolean
+  nextEpisode: Episode
+  onCancel: () => void
+  onPlayNow: () => void
+  show: Show
 }
 
 const defaultCountdownSeconds = 9
 
 export function UpNextOverlay({
-  nextEpisode,
-  show,
-  onPlayNow,
-  onCancel,
   countdownSeconds = defaultCountdownSeconds,
-  isCountingDown
+  isPaused = false,
+  nextEpisode,
+  onCancel,
+  onPlayNow,
+  show
 }: UpNextOverlayProps): ReactElement {
   const { advance, fillRef } = useUpNextAutoAdvance({
     countdownSeconds,
-    isCountingDown,
+    isPaused,
     onAdvance: onPlayNow
   })
 
@@ -62,7 +60,7 @@ export function UpNextOverlay({
 
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-xs uppercase tracking-wide text-white/60">
-            Up next
+            {isPaused ? 'Up next · Paused' : 'Up next'}
           </span>
           <h3 className="mt-1 truncate text-sm font-semibold text-white">
             {show.title}
