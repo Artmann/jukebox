@@ -21,6 +21,9 @@ import {
 import { InternalError, Unauthorized } from '../contract/errors'
 import { internalTryPromise } from '../handlers/support'
 import { makeSessionCheck } from '../middleware/session'
+import { streamActivity } from '../../services/stream-activity'
+
+import { trackStream } from './track-stream'
 
 const jsonError = (status: number, message: string) =>
   HttpServerResponse.json({ error: { message } }, { status }).pipe(Effect.orDie)
@@ -52,6 +55,13 @@ const startSecondsFromParams = Effect.gen(function* () {
 
   return parseStartSeconds(params.start ?? '')
 })
+
+// One transcode stream per viewer and file, matching the transcoder's own
+// session key, so every playlist and segment request of a session counts as
+// the same stream.
+function activityKey(fileId: string, profileId: number): string {
+  return `transcode:${fileId}:${profileId}`
+}
 
 // The transcode routes identify the profile from the x-jukebox-profile-id
 // header (set by the casting player) rather than the profile cookie, like
@@ -125,6 +135,8 @@ const servePlaylist = (startSeconds: number) =>
     if (content === null) {
       return yield* jsonError(500, fallbackMessage)
     }
+
+    streamActivity.touch(activityKey(fileId, profileId))
 
     return HttpServerResponse.text(content, {
       contentType: 'application/vnd.apple.mpegurl',
@@ -205,6 +217,7 @@ const serveSegment = (startSeconds: number) =>
       }
 
       session.lastAccessedAt = Date.now()
+      streamActivity.touch(activityKey(fileId, profileId))
 
       return HttpServerResponse.text(content, {
         contentType,
@@ -227,6 +240,7 @@ const serveSegment = (startSeconds: number) =>
     }
 
     session.lastAccessedAt = Date.now()
+    streamActivity.touch(activityKey(fileId, profileId))
 
     // No Content-Length: Mediabunny's HLS writer keeps a single file handle
     // open and writes to it in place for the lifetime of a "live" conversion
@@ -236,10 +250,16 @@ const serveSegment = (startSeconds: number) =>
     // delivering, which makes the HTTP response hang instead of failing
     // cleanly. Chunked transfer (matching servePlaylist above) sidesteps that
     // race entirely.
-    return HttpServerResponse.stream(fileSystem.stream(segmentPath), {
-      contentType,
-      headers: { 'cache-control': 'no-store' }
-    })
+    return HttpServerResponse.stream(
+      trackStream(
+        activityKey(fileId, profileId),
+        fileSystem.stream(segmentPath)
+      ),
+      {
+        contentType,
+        headers: { 'cache-control': 'no-store' }
+      }
+    )
   })
 
 

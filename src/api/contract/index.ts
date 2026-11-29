@@ -6,6 +6,7 @@ import { episodeProgressGroup } from './groups/episode-progress'
 import { favoritesGroup } from './groups/favorites'
 import { filesystemGroup } from './groups/filesystem'
 import { helloGroup } from './groups/hello'
+import { launcherGroup } from './groups/launcher'
 import { libraryGroup } from './groups/library'
 import { profilesGroup } from './groups/profiles'
 import { progressGroup } from './groups/progress'
@@ -25,6 +26,7 @@ export const jukeboxApi = HttpApi.make('jukebox')
   .add(favoritesGroup)
   .add(filesystemGroup)
   .add(helloGroup)
+  .add(launcherGroup)
   .add(libraryGroup)
   .add(profilesGroup)
   .add(progressGroup)
@@ -46,6 +48,7 @@ export * from './groups/episode-progress'
 export * from './groups/favorites'
 export * from './groups/filesystem'
 export * from './groups/hello'
+export * from './groups/launcher'
 export * from './groups/library'
 export * from './groups/profiles'
 export * from './groups/progress'

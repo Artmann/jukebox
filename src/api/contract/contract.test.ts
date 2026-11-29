@@ -127,6 +127,7 @@ describe('jukebox api contract', () => {
       'favorites',
       'filesystem',
       'hello',
+      'launcher',
       'library',
       'profiles',
       'progress',
