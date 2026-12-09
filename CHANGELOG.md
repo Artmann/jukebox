@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.8.0](https://github.com/Artmann/jukebox/compare/jukebox-media-server-v0.7.0...jukebox-media-server-v0.8.0) (2026-12-09)
+
+
+### Features
+
+* Add a launcher activity endpoint that counts active streams ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* Add frontend error telemetry and transcode diagnostics ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* Add HBO-style show and movie pages and a full-screen episode picker ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **launcher:** Give the launcher a status window, settings and safer updates ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **launcher:** Let the launcher update itself with Velopack ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **launcher:** Publish server checksums with each release ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **player:** Seek anywhere in transcoded video ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **scan:** Redesign scan page actions around the scan lifecycle ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **transcode:** Switch HLS transcoding to Mediabunny ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+
+
+### Bug Fixes
+
+* Fix dev console noise from Vite HMR fallback and a deprecated meta tag ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **launcher:** Stop, supervise and report the server reliably ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **player:** Fix HLS master playlist race causing MEDIA_ERR_SRC_NOT_SUPPORTED ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **player:** Play HLS through VHS instead of Chrome's native HLS engine ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **scan:** Claim the scan atomically and always end it for watchers ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **scan:** Fix duplicate show rows when a show folder moves ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **scan:** Recover the scan page when the event stream drops ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* **transcode:** Decide audio transcoding by codec name instead of WebCodecs ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+
+
+### Documentation
+
+* Require Conventional Commits for commits and PR titles ([5fdb2fd](https://github.com/Artmann/jukebox/commit/5fdb2fd22359a06a85e70971d88843d971d47a14))
+
+
+### Refactoring
+
+* Model playback, up next, controls, casting and transcode sessions as state machines ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+* Move React effects into dedicated hooks and forbid useEffect elsewhere ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+
+
+### Miscellaneous
+
+* Release 0.8.0 ([d2aee96](https://github.com/Artmann/jukebox/commit/d2aee96533658b4cf407649d6fbe0f18d546e0b3))
+
 ## [0.7.0](https://github.com/Artmann/jukebox/compare/jukebox-media-server-v0.6.0...jukebox-media-server-v0.7.0) (2026-07-08)
 
 
