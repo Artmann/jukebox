@@ -10,6 +10,9 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RootNamespace>Jukebox.Launcher</RootNamespace>
     <AssemblyName>JukeboxLauncher</AssemblyName>
+    <!-- Windows shows the file description as the sender of notifications. -->
+    <AssemblyTitle>Jukebox</AssemblyTitle>
+    <Product>Jukebox</Product>
   </PropertyGroup>
 
   <ItemGroup>

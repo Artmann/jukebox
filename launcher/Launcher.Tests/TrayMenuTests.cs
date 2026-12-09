@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Jukebox.Launcher.Server;
 using Jukebox.Launcher.Tray;
+using Moq;
 using Xunit;
 
 namespace Jukebox.Launcher.Tests;
@@ -78,6 +79,35 @@ public class TrayMenuTests
         menu.SetStartAtLogin(false);
 
         Assert.False(item.IsChecked);
+    }
+
+    [AvaloniaFact]
+    public void OpensJukeboxFromTheDefaultItem()
+    {
+        var actions = new Mock<ILauncherActions>();
+        var menu = new TrayMenu(actions.Object);
+
+        Assert.Equal("Open Jukebox", menu.DefaultItem.Header);
+
+        menu.DefaultItem.Command?.Execute(null);
+
+        actions.Verify(launcherActions => launcherActions.OpenJukebox(), Times.Once);
+    }
+
+    // The Windows tray draws its own menu and can only run commands.
+    [AvaloniaFact]
+    public void GivesEveryClickableItemACommand()
+    {
+        var menu = new TrayMenu(null);
+
+        menu.SetReadyLauncherVersion("0.6.0");
+
+        var withoutCommand = menu.Menu.Items
+            .OfType<NativeMenuItem>()
+            .Where(item => item is not NativeMenuItemSeparator && item.IsEnabled && item.Command is null)
+            .Select(item => item.Header);
+
+        Assert.Equal(new string?[0], withoutCommand.ToArray());
     }
 
     private static string?[] Headers(NativeMenu? menu)

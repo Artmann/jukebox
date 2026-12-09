@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net.Http;
+using System.Runtime.Versioning;
 using Avalonia;
 using Avalonia.Controls;
 using Jukebox.Launcher.Autostart;
@@ -11,6 +12,7 @@ using Jukebox.Launcher.Platform;
 using Jukebox.Launcher.Server;
 using Jukebox.Launcher.Settings;
 using Jukebox.Launcher.SingleInstance;
+using Jukebox.Launcher.Tray;
 using Jukebox.Launcher.Updates;
 using Microsoft.Extensions.DependencyInjection;
 using Velopack;
@@ -109,7 +111,7 @@ internal static class Program
             new JsonLauncherSettingsStore(LauncherPaths.SettingsPath(dataDirectory), log));
         services.AddSingleton<IDesktopShell>(_ => new SystemDesktopShell(log));
         services.AddSingleton<ILanAddressProvider, SystemLanAddressProvider>();
-        services.AddSingleton<INotifier, ToastNotifier>();
+        AddTrayServices(services, log);
         services.AddSingleton<IServerProbe, HttpServerProbe>();
         services.AddSingleton<IVersionProvider, AssemblyVersionProvider>();
         services.AddSingleton<IAutostartService>(_ => AutostartServiceFactory.Create());
@@ -171,6 +173,27 @@ internal static class Program
             log));
         services.AddSingleton<IUpdateScheduler>(serviceProvider =>
             serviceProvider.GetRequiredService<UpdateScheduler>());
+    }
+
+    // Windows notifications go through the tray icon, so both are one object.
+    // Elsewhere a small window in the corner of the screen does the job.
+    private static void AddTrayServices(IServiceCollection services, ILauncherLog log)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            services.AddSingleton<INotifier, ToastNotifier>();
+
+            return;
+        }
+
+        AddWindowsTrayServices(services, log);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AddWindowsTrayServices(IServiceCollection services, ILauncherLog log)
+    {
+        services.AddSingleton(_ => new WindowsTrayIcon(new ToastNotifier(), log));
+        services.AddSingleton<INotifier>(serviceProvider => serviceProvider.GetRequiredService<WindowsTrayIcon>());
     }
 
     // Uninstalling removes the launcher, so a login entry would point at a

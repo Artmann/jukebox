@@ -6,9 +6,10 @@ using Jukebox.Launcher.Views;
 
 namespace Jukebox.Launcher.Notifications;
 
-// A small window in the corner of the screen, because tray balloon and
-// notification center APIs differ on every platform and need packaging
-// identity on some of them. A new toast replaces the one on screen.
+// A small window in the corner of the screen, for macOS and Linux, whose
+// notification centers need packaging identity or differ between desktops.
+// Windows uses WindowsTrayIcon and only falls back to this when the tray
+// icon is missing. A new toast replaces the one on screen.
 public sealed class ToastNotifier : INotifier
 {
     private static readonly TimeSpan DisplayTime = TimeSpan.FromSeconds(8);

@@ -1,5 +1,6 @@
 using System;
 using Avalonia.Controls;
+using Jukebox.Launcher.ViewModels;
 
 namespace Jukebox.Launcher.Tray;
 
@@ -8,6 +9,7 @@ namespace Jukebox.Launcher.Tray;
 public sealed class TrayMenu
 {
     private readonly ILauncherActions? actions;
+    private readonly NativeMenuItem openItem;
     private readonly NativeMenuItem restartToUpdateItem;
     private readonly NativeMenuItem startAtLoginItem;
     private readonly NativeMenuItem statusItem;
@@ -17,6 +19,7 @@ public sealed class TrayMenu
         this.actions = actions;
 
         statusItem = new NativeMenuItem("Jukebox: Starting") { IsEnabled = false };
+        openItem = CreateItem("Open Jukebox", () => this.actions?.OpenJukebox());
         restartToUpdateItem = CreateItem("Restart to update", () => this.actions?.RestartToUpdate());
         startAtLoginItem = CreateItem("Start Jukebox at login", () => this.actions?.ToggleStartAtLogin());
         startAtLoginItem.ToggleType = NativeMenuItemToggleType.CheckBox;
@@ -24,6 +27,9 @@ public sealed class TrayMenu
         Menu = new NativeMenu();
         Rebuild(showRestartToUpdate: false);
     }
+
+    // What a left click on the icon does, which Windows shows in bold.
+    public NativeMenuItem DefaultItem => openItem;
 
     public NativeMenu Menu { get; }
 
@@ -50,11 +56,10 @@ public sealed class TrayMenu
 
     private static NativeMenuItem CreateItem(string header, Action onClick)
     {
-        var item = new NativeMenuItem(header);
-
-        item.Click += (_, _) => onClick();
-
-        return item;
+        // A command rather than the Click event, because the Windows tray
+        // draws its own menu from these items and can run a command but
+        // can't raise Click.
+        return new NativeMenuItem(header) { Command = new RelayCommand(onClick) };
     }
 
     private void Rebuild(bool showRestartToUpdate)
@@ -68,7 +73,7 @@ public sealed class TrayMenu
         }
 
         Menu.Items.Add(new NativeMenuItemSeparator());
-        Menu.Items.Add(CreateItem("Open Jukebox", () => actions?.OpenJukebox()));
+        Menu.Items.Add(openItem);
         Menu.Items.Add(CreateItem("Copy address for other devices", CopyLanAddress));
         Menu.Items.Add(new NativeMenuItemSeparator());
         Menu.Items.Add(CreateItem("Restart server", () => _ = actions?.RestartServer()));

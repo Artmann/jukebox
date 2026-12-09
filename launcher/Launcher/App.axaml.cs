@@ -32,11 +32,10 @@ public partial class App : Application
 
     private readonly List<IDisposable> subscriptions = new();
     private readonly List<PosixSignalRegistration> signalRegistrations = new();
-    private readonly TrayIconImages trayIconImages = new();
 
     private LauncherActions? actions;
     private ILauncherLog log = NullLauncherLog.Instance;
-    private TrayIcon? trayIcon;
+    private ITrayIconHost? trayIcon;
     private TrayMenu? trayMenu;
 
     public App()
@@ -159,18 +158,43 @@ public partial class App : Application
         trayMenu.SetStartAtLogin(Services.GetService<ILauncherSettingsStore>()?.Current.StartAtLogin ?? true);
         trayMenu.SetReadyLauncherVersion(Services.GetService<ILauncherSelfUpdater>()?.ReadyVersion);
 
-        trayIcon = new TrayIcon
+        trayIcon = CreateWindowsTrayIcon(trayMenu)
+            ?? new AvaloniaTrayIconHost(this, trayMenu, () => actions?.OpenJukebox());
+    }
+
+    // Only registered when the launcher runs for real on Windows, so tests
+    // and other platforms use Avalonia's tray icon.
+    private ITrayIconHost? CreateWindowsTrayIcon(TrayMenu menu)
+    {
+        if (!OperatingSystem.IsWindows())
         {
-            Icon = trayIconImages.Get(TrayIconKind.Busy),
-            Menu = trayMenu.Menu,
-            ToolTipText = "Jukebox: Starting",
-        };
+            return null;
+        }
 
-        // A left click opens Jukebox on Windows and Linux. macOS shows the
-        // menu instead and never raises Clicked.
-        trayIcon.Clicked += (_, _) => actions?.OpenJukebox();
+        var windowsTrayIcon = Services.GetService<WindowsTrayIcon>();
 
-        TrayIcon.SetIcons(this, new TrayIcons { trayIcon });
+        if (windowsTrayIcon is null)
+        {
+            return null;
+        }
+
+        windowsTrayIcon.SetToolTip("Jukebox: Starting");
+
+        try
+        {
+            windowsTrayIcon.Attach(menu, () => actions?.OpenJukebox(), () => actions?.ShowStatus());
+
+            return windowsTrayIcon;
+        }
+        catch (Exception error)
+        {
+            windowsTrayIcon.Dispose();
+            log.Error(
+                $"Couldn't add the Windows tray icon: {error.Message}. "
+                + "Jukebox is using a simpler tray icon instead. Restart Jukebox to try again.");
+
+            return null;
+        }
     }
 
     private void ListenForActivation()
@@ -278,8 +302,8 @@ public partial class App : Application
             return;
         }
 
-        trayIcon.Icon = trayIconImages.Get(status.Icon);
-        trayIcon.ToolTipText = Truncate(status.Tooltip);
+        trayIcon.SetIcon(status.Icon);
+        trayIcon.SetToolTip(Truncate(status.Tooltip));
     }
 
     private void StartNotifications(IServerProcessManager? processManager)
@@ -397,6 +421,9 @@ public partial class App : Application
         {
             selfUpdater.ApplyOnExit();
         }
+
+        // Otherwise the icon lingers in the tray until the pointer moves over it.
+        (trayIcon as IDisposable)?.Dispose();
 
         log.Info("Launcher exited.");
     }
