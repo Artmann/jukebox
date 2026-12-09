@@ -5,6 +5,17 @@
 - Use invariant from tiny-invariant for sanity checks and to throw errors when
   assumptions are violated.
 
+## Commits
+
+- Use Conventional Commits for every commit and PR title that lands on `main`,
+  like `feat: Add HBO-style show pages` or
+  `fix(scan): Recover when the event stream drops`. Release Please builds the
+  release PR and changelog from these and ignores anything else.
+- `feat` and `fix` show up in the changelog and bump the version. Use them for
+  user-facing changes. `perf`, `refactor`, `docs`, `deps` and `revert` are also
+  listed. `chore`, `test` and `ci` are hidden.
+- Mark breaking changes with `!` after the type, like `feat!: Drop Node 18`.
+
 ## Error handling
 
 - Always handle errors.
@@ -43,8 +54,8 @@
 
 ## React
 
-- No `useEffect` in components or pages. Effects live only in custom hooks
-  under `src/app/hooks/`. This is enforced by ESLint.
+- No `useEffect` in components or pages. Effects live only in custom hooks under
+  `src/app/hooks/`. This is enforced by ESLint.
 - Hooks must solve one specific problem and be named for it, like
   `useControlsAutoHide` or `useScrollEpisodeIntoView`. No generic hooks like
   `useEventListener`.
