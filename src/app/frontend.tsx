@@ -24,6 +24,7 @@ import { ObsPage } from './pages/Obs'
 import { ScanPage } from './pages/Scan'
 import { SettingsAuthPage } from './pages/SettingsAuth'
 import { SettingsLibrariesPage } from './pages/SettingsLibraries'
+import { SettingsPlaybackPage } from './pages/SettingsPlayback'
 import { SettingsProfilesPage } from './pages/SettingsProfiles'
 import { SettingsScanSchedulePage } from './pages/SettingsScanSchedule'
 import { SetupPage } from './pages/Setup'
@@ -117,6 +118,10 @@ const app = (
               <Route
                 path="/settings/libraries"
                 element={<SettingsLibrariesPage />}
+              />
+              <Route
+                path="/settings/playback"
+                element={<SettingsPlaybackPage />}
               />
               <Route
                 path="/settings/scan-schedule"

@@ -22,6 +22,21 @@ export const LibraryCreateRequest = Schema.Struct({
 
 export type LibraryCreateRequest = typeof LibraryCreateRequest.Type
 
+export const PlaybackSettingsResponse = Schema.Struct({
+  autoSkipIntros: Schema.Boolean
+})
+
+export type PlaybackSettingsResponse = typeof PlaybackSettingsResponse.Type
+
+// Loose so the handler can answer invalid values with an exact 400 message
+// ('Auto-skip intros must be true or false.').
+export const PlaybackSettingsUpdateRequest = Schema.Struct({
+  autoSkipIntros: Schema.optional(Schema.Unknown)
+})
+
+export type PlaybackSettingsUpdateRequest =
+  typeof PlaybackSettingsUpdateRequest.Type
+
 export const ScanScheduleValue = Schema.Literal('off', '6h', '12h', '24h')
 
 export type ScanScheduleValue = typeof ScanScheduleValue.Type
@@ -86,6 +101,18 @@ export const settingsGroup = HttpApiGroup.make('settings')
       .addError(BadRequestWire)
       .addError(NotFoundWire)
       .addError(LibraryInUseWire)
+  )
+  .add(
+    HttpApiEndpoint.get(
+      'getPlaybackSettings',
+      '/settings/playback'
+    ).addSuccess(PlaybackSettingsResponse)
+  )
+  .add(
+    HttpApiEndpoint.put('updatePlaybackSettings', '/settings/playback')
+      .setPayload(PlaybackSettingsUpdateRequest)
+      .addSuccess(PlaybackSettingsResponse)
+      .addError(BadRequestWire)
   )
   .add(
     HttpApiEndpoint.get('getScanSchedule', '/settings/scan-schedule').addSuccess(

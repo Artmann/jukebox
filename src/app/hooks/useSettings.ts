@@ -58,6 +58,27 @@ export function useRemoveLibrary() {
   })
 }
 
+export function usePlaybackSettings() {
+  return useQuery({
+    queryKey: ['settings', 'playback'],
+    queryFn: () => api((client) => client.settings.getPlaybackSettings())
+  })
+}
+
+export function useSavePlaybackSettings() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (input: { autoSkipIntros: boolean }) =>
+      api((client) =>
+        client.settings.updatePlaybackSettings({ payload: input })
+      ),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['settings', 'playback'], saved)
+    }
+  })
+}
+
 export function useScanSchedule() {
   return useQuery({
     queryKey: ['settings', 'scan-schedule'],

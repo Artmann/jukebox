@@ -12,10 +12,13 @@ import {
 } from '../../services/library-validation'
 import { Scheduler } from '../../services/scheduler'
 import {
+  autoSkipIntrosSettingKey,
   defaultScanSchedule,
+  getAutoSkipIntros,
   getSetting,
   isScanScheduleValue,
   scanScheduleSettingKey,
+  setAutoSkipIntros,
   setSetting
 } from '../../services/settings'
 import { jukeboxApi } from '../contract'
@@ -32,9 +35,13 @@ import {
 // Keys that have dedicated routes with their own validation. The generic
 // /:key handlers must not read or write these or they bypass those
 // validators (e.g. writing "garbage" to scanSchedule).
-const reservedKeys = new Set<string>([scanScheduleSettingKey])
+const reservedKeys = new Set<string>([
+  autoSkipIntrosSettingKey,
+  scanScheduleSettingKey
+])
 
 const reservedKeyRoute: Record<string, string> = {
+  [autoSkipIntrosSettingKey]: '/api/settings/playback',
   [scanScheduleSettingKey]: '/api/settings/scan-schedule'
 }
 
@@ -273,6 +280,40 @@ export const settingsHandlersLive = HttpApiBuilder.group(
             )
 
             return { success: true }
+          })
+        )
+      )
+      .handle('getPlaybackSettings', () =>
+        withHandlerSpan('getPlaybackSettings',
+          Effect.gen(function* () {
+            const db = yield* Database
+            const autoSkipIntros = yield* internalTryPromise(() =>
+              getAutoSkipIntros(db)
+            )
+
+            return { autoSkipIntros }
+          })
+        )
+      )
+      .handle('updatePlaybackSettings', ({ payload }) =>
+        withHandlerSpan('updatePlaybackSettings',
+          Effect.gen(function* () {
+            const db = yield* Database
+            const autoSkipIntros = payload.autoSkipIntros
+
+            if (typeof autoSkipIntros !== 'boolean') {
+              return yield* Effect.fail(
+                new BadRequest({
+                  message: 'Auto-skip intros must be true or false.'
+                })
+              )
+            }
+
+            yield* internalTryPromise(() =>
+              setAutoSkipIntros(autoSkipIntros, db)
+            )
+
+            return { autoSkipIntros }
           })
         )
       )

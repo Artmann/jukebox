@@ -2,6 +2,12 @@ import { eq } from 'drizzle-orm'
 
 import { db, schema } from '../database'
 
+export const autoSkipIntrosSettingKey = 'autoSkipIntros'
+
+// Almost nobody wants to sit through an intro, so skipping is on until
+// someone turns it off.
+export const defaultAutoSkipIntros = true
+
 export const scanScheduleSettingKey = 'scanSchedule'
 
 export type ScanScheduleValue = 'off' | '6h' | '12h' | '24h'
@@ -19,6 +25,33 @@ export function isScanScheduleValue(
   value: string
 ): value is ScanScheduleValue {
   return scanScheduleValues.includes(value as ScanScheduleValue)
+}
+
+/**
+ * Whether the player should jump past intros on its own. Stored as 'true' or
+ * 'false'; anything else falls back to the default.
+ */
+export async function getAutoSkipIntros(
+  database: typeof db = db
+): Promise<boolean> {
+  const stored = await getSetting(autoSkipIntrosSettingKey, database)
+
+  if (stored === 'true') {
+    return true
+  }
+
+  if (stored === 'false') {
+    return false
+  }
+
+  return defaultAutoSkipIntros
+}
+
+export async function setAutoSkipIntros(
+  enabled: boolean,
+  database: typeof db = db
+): Promise<void> {
+  await setSetting(autoSkipIntrosSettingKey, enabled ? 'true' : 'false', database)
 }
 
 /**

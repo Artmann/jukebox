@@ -26,6 +26,7 @@ import { searchHandlersLive } from '../api/handlers/search'
 import { settingsHandlersLive } from '../api/handlers/settings'
 import { setupHandlersLive } from '../api/handlers/setup'
 import { showsHandlersLive } from '../api/handlers/shows'
+import { skipSegmentsHandlersLive } from '../api/handlers/skip-segments'
 import { telemetryHandlersLive } from '../api/handlers/telemetry'
 import { upNextHandlersLive } from '../api/handlers/up-next'
 import { AuthMiddlewareLive } from '../api/middleware/auth-effect'
@@ -153,6 +154,7 @@ export const apiLive = HttpApiBuilder.api(jukeboxApi).pipe(
     settingsHandlersLive,
     setupHandlersLive,
     showsHandlersLive,
+    skipSegmentsHandlersLive,
     telemetryHandlersLive,
     upNextHandlersLive
   ]),

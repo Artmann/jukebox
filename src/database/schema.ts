@@ -190,6 +190,30 @@ export const subtitles = sqliteTable('subtitles', {
   format: text('format').notNull() // 'srt' | 'vtt' | 'ass'
 })
 
+// Cached skip-segment lookups from TheIntroDB, one row per movie or episode.
+// `sourceKey` records what the lookup was made for (e.g. "tmdb:1396:s1e1"), so
+// a show that gets re-matched to a different TMDB id is fetched again.
+export const skipSegments = sqliteTable(
+  'skip_segments',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    movieId: integer('movie_id').references(() => movies.id, {
+      onDelete: 'cascade'
+    }),
+    episodeId: integer('episode_id').references(() => episodes.id, {
+      onDelete: 'cascade'
+    }),
+    sourceKey: text('source_key').notNull(),
+    // JSON array of { type, startSeconds, endSeconds }.
+    segments: text('segments').notNull(),
+    fetchedAt: integer('fetched_at', { mode: 'timestamp' }).notNull()
+  },
+  (table) => [
+    uniqueIndex('skip_segments_movie_idx').on(table.movieId),
+    uniqueIndex('skip_segments_episode_idx').on(table.episodeId)
+  ]
+)
+
 export type AuthConfig = typeof authConfig.$inferSelect
 export type NewAuthConfig = typeof authConfig.$inferInsert
 export type Session = typeof sessions.$inferSelect
@@ -216,3 +240,5 @@ export type ScanJob = typeof scanJobs.$inferSelect
 export type NewScanJob = typeof scanJobs.$inferInsert
 export type Subtitle = typeof subtitles.$inferSelect
 export type NewSubtitle = typeof subtitles.$inferInsert
+export type SkipSegmentLookup = typeof skipSegments.$inferSelect
+export type NewSkipSegmentLookup = typeof skipSegments.$inferInsert

@@ -367,6 +367,46 @@ describe('GET / PUT /scan-schedule', () => {
   })
 })
 
+describe('GET / PUT /playback', () => {
+  it('auto-skips intros by default', async () => {
+    const response = await get('/playback')
+
+    expect(response.status).toEqual(200)
+    expect(await response.json()).toEqual({ autoSkipIntros: true })
+  })
+
+  it('saves the auto-skip toggle', async () => {
+    const updateResponse = await send('/playback', 'PUT', {
+      autoSkipIntros: false
+    })
+
+    expect(updateResponse.status).toEqual(200)
+    expect(await updateResponse.json()).toEqual({ autoSkipIntros: false })
+
+    const readResponse = await get('/playback')
+
+    expect(await readResponse.json()).toEqual({ autoSkipIntros: false })
+  })
+
+  it('rejects values that are not true or false', async () => {
+    const response = await send('/playback', 'PUT', { autoSkipIntros: 'no' })
+
+    expect(response.status).toEqual(400)
+    expect(await response.json()).toEqual({
+      error: { message: 'Auto-skip intros must be true or false.' }
+    })
+  })
+
+  it('keeps the generic key route from writing the toggle', async () => {
+    const response = await send('/autoSkipIntros', 'PUT', { value: 'maybe' })
+
+    expect(response.status).toEqual(400)
+    expect(await response.json()).toEqual({
+      error: { message: 'Use PUT /api/settings/playback for this key.' }
+    })
+  })
+})
+
 describe('generic GET / PUT /:key', () => {
   it('returns null for unknown keys', async () => {
     const response = await get('/unknown-key')

@@ -101,6 +101,31 @@ export const Show = Schema.Struct({
 
 export type Show = typeof Show.Type
 
+export const SkipSegmentType = Schema.Literal(
+  'credits',
+  'intro',
+  'preview',
+  'recap'
+)
+
+export type SkipSegmentType = typeof SkipSegmentType.Type
+
+// A stretch of a movie or episode the viewer can skip. A null `endSeconds`
+// means the segment runs to the end of the file.
+export const SkipSegment = Schema.Struct({
+  endSeconds: Schema.NullOr(Schema.Number),
+  startSeconds: Schema.Number,
+  type: SkipSegmentType
+})
+
+export type SkipSegment = typeof SkipSegment.Type
+
+export const SkipSegmentsResponse = Schema.Struct({
+  segments: Schema.Array(SkipSegment)
+})
+
+export type SkipSegmentsResponse = typeof SkipSegmentsResponse.Type
+
 export const SubtitleTrack = Schema.Struct({
   displayLanguage: Schema.String,
   format: Schema.Literal('ass', 'srt', 'vtt'),

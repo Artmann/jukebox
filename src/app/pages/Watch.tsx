@@ -9,11 +9,14 @@ import {
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EpisodeOverlay } from '../components/EpisodeOverlay'
+import { SkipSegmentButton } from '../components/SkipSegmentButton'
 import { UpNextOverlay } from '../components/UpNextOverlay'
 import { VideoControls } from '../components/VideoControls'
 import { VideoPlayer } from '../components/VideoPlayer'
 import type { ResolvedSource } from '../lib/resolve-source'
 import { VolumeIndicator } from '../components/VolumeIndicator'
+import { useActiveSkipSegment } from '../hooks/useActiveSkipSegment'
+import { useAutoSkipIntro } from '../hooks/useAutoSkipIntro'
 import { useControlsAutoHide } from '../hooks/useControlsAutoHide'
 import { useIsPlaying } from '../hooks/useIsPlaying'
 import { usePlaybackSession } from '../hooks/usePlaybackSession'
@@ -21,10 +24,13 @@ import { usePlaybackTimeline } from '../hooks/usePlaybackTimeline'
 import { usePlayerHotkeys } from '../hooks/usePlayerHotkeys'
 import { useRestoreProgress } from '../hooks/useRestoreProgress'
 import { useSaveProgress } from '../hooks/useSaveProgress'
+import { usePlaybackSettings } from '../hooks/useSettings'
+import { useSkipSegments } from '../hooks/useSkipSegments'
 import { useUpNextCountdown } from '../hooks/useUpNextCountdown'
 import { useVolumeIndicator } from '../hooks/useVolumeIndicator'
 import { useWatchData } from '../hooks/useWatchData'
 import type { Episode } from '../lib/media'
+import { skipAction, type SkipSegment } from '../lib/skip-segments'
 import type Player from 'video.js/dist/types/player'
 
 interface SeasonSelection {
@@ -169,6 +175,26 @@ export function WatchPage() {
     timeline
   })
 
+  const skipSegments = useSkipSegments(
+    isEpisode
+      ? episode
+        ? { id: episode.id, kind: 'episode' }
+        : null
+      : movie
+        ? { id: movie.id, kind: 'movie' }
+        : null
+  )
+  const activeSegment = useActiveSkipSegment(player, timeline, skipSegments)
+  const { data: playbackSettings } = usePlaybackSettings()
+
+  useAutoSkipIntro({
+    enabled: isSourceReady && (playbackSettings?.autoSkipIntros ?? false),
+    mediaKey,
+    player,
+    segments: skipSegments,
+    timeline
+  })
+
   const handleFullscreen = useCallback(() => {
     if (document.fullscreenElement) {
       void document.exitFullscreen()
@@ -190,6 +216,22 @@ export function WatchPage() {
     beginSwitch()
     void navigate(`/watch/episode/${nextEpisode.id}`)
   }, [nextEpisode, navigate, beginSwitch])
+
+  const handleSkipSegment = (segment: SkipSegment) => {
+    const action = skipAction(
+      segment,
+      timeline.duration(),
+      isEpisode && nextEpisode !== null
+    )
+
+    if (action.type === 'next-episode') {
+      goToNextEpisode()
+
+      return
+    }
+
+    timeline.seek(action.seconds)
+  }
 
   const handleSelectEpisode = useCallback(
     (selectedEpisode: Episode) => {
@@ -295,6 +337,13 @@ export function WatchPage() {
           onCancel={dismissUpNext}
           onPlayNow={goToNextEpisode}
           show={nextEpisodeShow}
+        />
+      )}
+
+      {activeSegment && !isCountingDown && !episodeOverlayOpen && (
+        <SkipSegmentButton
+          onSkip={handleSkipSegment}
+          segment={activeSegment}
         />
       )}
 

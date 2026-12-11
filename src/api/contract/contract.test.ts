@@ -136,6 +136,7 @@ describe('jukebox api contract', () => {
       'settings',
       'setup',
       'shows',
+      'skipSegments',
       'telemetry',
       'upNext'
     ])
