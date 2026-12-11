@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0](https://github.com/Artmann/jukebox/compare/jukebox-media-server-v0.8.0...jukebox-media-server-v0.9.0) (2026-12-11)
+
+
+### Features
+
+* Add skip intro, recap, credits and preview buttons ([686568f](https://github.com/Artmann/jukebox/commit/686568f09c472c4ed3d443a3cc3f78a336bcf50f))
+* **launcher:** Use the native Windows tray menu and notifications ([683d1f2](https://github.com/Artmann/jukebox/commit/683d1f279022942bec97ffcae641dfd9d9d5cf1e))
+
 ## [0.8.0](https://github.com/Artmann/jukebox/compare/jukebox-media-server-v0.7.0...jukebox-media-server-v0.8.0) (2026-12-09)
 
 
